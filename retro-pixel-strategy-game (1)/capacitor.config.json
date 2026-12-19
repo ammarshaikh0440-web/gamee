@@ -1,0 +1,11 @@
+{
+  "appId": "com.strongholdcrusader.retro",
+  "appName": "Stronghold Crusader",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "android": {
+    "backgroundColor": "#0b0912",
+    "allowMixedContent": false,
+    "captureInput": true
+  }
+}
