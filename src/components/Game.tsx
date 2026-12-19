@@ -16,15 +16,26 @@ import {
   Smartphone,
   Maximize2,
   Minimize2,
+  Backpack,
+  Coins,
+  Users,
+  FlaskConical,
+  Hammer,
+  Flag,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
-import { Engine, type HudState } from "../game/engine";
+import { Engine, MAX_CAMPAIGN_LEVEL, MAX_SOLDIERS, type HudState, type ItemKey, type UpgradeKey } from "../game/engine";
 import ApkModal, { type BeforeInstallPromptEvent } from "./ApkModal";
+import InventoryModal from "./InventoryModal";
 
 const initialHud: HudState = {
   phase: "menu",
   paused: false,
+  inventoryOpen: false,
   score: 0,
   best: 0,
+  gold: 80,
   mult: 1,
   level: 1,
   remaining: 0,
@@ -32,6 +43,16 @@ const initialHud: HudState = {
   fortMax: 100,
   playerHp: 100,
   playerMax: 100,
+  army: 1,
+  maxArmy: MAX_SOLDIERS,
+  archers: 0,
+  blade: 1,
+  armor: 1,
+  potions: 1,
+  repairs: 0,
+  banners: 0,
+  bannerActiveT: 0,
+  canAffordAny: true,
   muted: false,
   banner: null,
   bannerSub: null,
@@ -59,6 +80,7 @@ export default function Game() {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [selectedLevel, setSelectedLevel] = useState(1);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -180,9 +202,13 @@ export default function Game() {
     if (eng) eng.input.touchAttack = v;
   };
 
+  useEffect(() => {
+    if (engineRef.current) engineRef.current.defaultStartLevel = selectedLevel;
+  }, [selectedLevel]);
+
   const startGame = (e?: React.MouseEvent<HTMLButtonElement>) => {
     e?.currentTarget.blur();
-    engine()?.startGame();
+    engine()?.startGame(selectedLevel);
   };
 
   const toggleMute = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -198,6 +224,24 @@ export default function Game() {
   const quitToMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.currentTarget.blur();
     engine()?.quitToMenu();
+  };
+
+  const toggleInventory = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.currentTarget.blur();
+    engine()?.toggleInventory();
+  };
+
+  const buyUpgrade = (key: UpgradeKey) => {
+    engine()?.buyUpgrade(key);
+  };
+
+  const buyItem = (key: ItemKey) => {
+    engine()?.buyItem(key);
+  };
+
+  const useItem = (key: ItemKey, e?: React.MouseEvent<HTMLButtonElement>) => {
+    e?.currentTarget.blur();
+    engine()?.useItem(key);
   };
 
   const fortPct = Math.max(0, (hud.fortHp / hud.fortMax) * 100);
@@ -233,15 +277,23 @@ export default function Game() {
           <div className="pointer-events-none absolute inset-0 z-30 flex flex-col justify-between p-2 sm:p-3">
             {/* top row */}
             <div className="flex items-start justify-between gap-2">
-              {/* score */}
+              {/* score + gold + army */}
               <div className="panel px-2 py-1.5 sm:px-3">
                 <div className="font-pixel text-[7px] tracking-wider text-[#9d8fc4] sm:text-[8px]">SCORE</div>
                 <div className="font-pixel text-sm text-[#ffd23a] sm:text-lg" style={{ textShadow: "2px 2px 0 #000" }}>
                   {String(hud.score).padStart(6, "0")}
                 </div>
-                <div className="mt-0.5 flex items-center gap-1.5">
-                  <Trophy className="h-3 w-3 text-[#8a7ba8]" strokeWidth={2.5} />
-                  <span className="font-pixel text-[7px] text-[#8a7ba8] sm:text-[8px]">{String(Math.max(hud.best, hud.score)).padStart(6, "0")}</span>
+                <div className="mt-0.5 flex items-center gap-2">
+                  <span className="flex items-center gap-1">
+                    <Coins className="h-3 w-3 text-[#ffd23a]" strokeWidth={2.5} />
+                    <span className="font-pixel text-[7px] text-[#ffd23a] sm:text-[8px]">{hud.gold}G</span>
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <Users className="h-3 w-3 text-[#9fd3ff]" strokeWidth={2.5} />
+                    <span className="font-pixel text-[7px] text-[#9fd3ff] sm:text-[8px]">
+                      {hud.army}/{hud.maxArmy}
+                    </span>
+                  </span>
                 </div>
               </div>
 
@@ -276,6 +328,19 @@ export default function Game() {
                   </div>
                 </div>
                 <div className="pointer-events-auto flex flex-col gap-1.5">
+                  {hud.phase === "playing" && (
+                    <button
+                      onClick={toggleInventory}
+                      className="pixel-btn relative flex h-7 w-7 items-center justify-center bg-[#3a2a14] p-0 text-[#ffd23a] sm:h-8 sm:w-8"
+                      aria-label="Inventory"
+                      title="Inventory (I)"
+                    >
+                      <Backpack className="h-3.5 w-3.5" />
+                      {hud.canAffordAny && !hud.inventoryOpen && (
+                        <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 border border-[#0e0b18] bg-[#6ee07a]" />
+                      )}
+                    </button>
+                  )}
                   <button onClick={toggleMute} className="pixel-btn flex h-7 w-7 items-center justify-center bg-[#231c38] p-0 text-[#e6dcf8] sm:h-8 sm:w-8" aria-label="Mute">
                     {hud.muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
                   </button>
@@ -293,23 +358,70 @@ export default function Game() {
 
             {/* bottom row */}
             <div className="flex items-end justify-between gap-2">
-              <div className="panel flex items-center gap-2 px-2 py-1.5 sm:px-3">
-                <Heart className="h-3.5 w-3.5 shrink-0 text-[#ff5a6a]" strokeWidth={2.5} fill="#ff5a6a" />
-                <div className="h-3 w-24 border-2 border-[#151021] bg-[#241d33] p-[2px] sm:w-36">
-                  <div
-                    className="h-full transition-[width] duration-150"
-                    style={{ width: `${hpPct}%`, background: "repeating-linear-gradient(90deg,#6ee07a 0 6px,#3f9e4d 6px 8px)" }}
-                  />
+              <div className="flex flex-wrap items-end gap-1.5">
+                <div className="panel flex items-center gap-2 px-2 py-1.5 sm:px-3">
+                  <Heart className="h-3.5 w-3.5 shrink-0 text-[#ff5a6a]" strokeWidth={2.5} fill="#ff5a6a" />
+                  <div className="h-3 w-20 border-2 border-[#151021] bg-[#241d33] p-[2px] sm:w-32">
+                    <div
+                      className="h-full transition-[width] duration-150"
+                      style={{ width: `${hpPct}%`, background: "repeating-linear-gradient(90deg,#6ee07a 0 6px,#3f9e4d 6px 8px)" }}
+                    />
+                  </div>
+                  <span className="font-pixel text-[8px] text-[#c9b8e8] sm:text-[9px]">{Math.ceil(hud.playerHp)}</span>
                 </div>
-                <span className="font-pixel text-[8px] text-[#c9b8e8] sm:text-[9px]">{Math.ceil(hud.playerHp)}</span>
+
+                {hud.phase === "playing" && !touchMode && (
+                  <div className="pointer-events-auto flex items-center gap-1">
+                    <button
+                      onClick={(e) => useItem("potion", e)}
+                      disabled={hud.potions <= 0}
+                      className={`panel flex items-center gap-1 px-1.5 py-1 text-[7px] font-pixel transition-opacity ${hud.potions > 0 ? "cursor-pointer text-[#ff8a96] hover:brightness-115" : "cursor-default opacity-45 text-[#8a7ba8]"}`}
+                      title="Health Potion (Q)"
+                    >
+                      <FlaskConical className="h-3 w-3" />
+                      <span>{hud.potions}</span>
+                      <span className="text-[#8a7ba8]">Q</span>
+                    </button>
+                    <button
+                      onClick={(e) => useItem("repair", e)}
+                      disabled={hud.repairs <= 0}
+                      className={`panel flex items-center gap-1 px-1.5 py-1 text-[7px] font-pixel transition-opacity ${hud.repairs > 0 ? "cursor-pointer text-[#9fd3ff] hover:brightness-115" : "cursor-default opacity-45 text-[#8a7ba8]"}`}
+                      title="Repair Kit (R)"
+                    >
+                      <Hammer className="h-3 w-3" />
+                      <span>{hud.repairs}</span>
+                      <span className="text-[#8a7ba8]">R</span>
+                    </button>
+                    <button
+                      onClick={(e) => useItem("banner", e)}
+                      disabled={hud.banners <= 0}
+                      className={`panel flex items-center gap-1 px-1.5 py-1 text-[7px] font-pixel transition-opacity ${hud.banners > 0 ? "cursor-pointer text-[#ffd23a] hover:brightness-115" : "cursor-default opacity-45 text-[#8a7ba8]"}`}
+                      title="War Banner (E)"
+                    >
+                      <Flag className="h-3 w-3" />
+                      <span>{hud.banners}</span>
+                      <span className="text-[#8a7ba8]">E</span>
+                    </button>
+                  </div>
+                )}
               </div>
-              {hud.mult > 1 && !touchMode && (
-                <div className="panel mb-1 animate-pulse px-3 py-1.5">
-                  <span className="font-pixel text-[10px] text-[#ffd23a] sm:text-xs" style={{ textShadow: "2px 2px 0 #000" }}>
-                    COMBO x{hud.mult}
-                  </span>
-                </div>
-              )}
+
+              <div className="flex items-center gap-1.5">
+                {hud.bannerActiveT > 0 && hud.phase === "playing" && (
+                  <div className="panel mb-1 animate-pulse px-2.5 py-1.5">
+                    <span className="font-pixel text-[8px] text-[#ffd23a] sm:text-[9px]">
+                      RAGE {hud.bannerActiveT}S
+                    </span>
+                  </div>
+                )}
+                {hud.mult > 1 && !touchMode && (
+                  <div className="panel mb-1 animate-pulse px-3 py-1.5">
+                    <span className="font-pixel text-[10px] text-[#ffd23a] sm:text-xs" style={{ textShadow: "2px 2px 0 #000" }}>
+                      COMBO x{hud.mult}
+                    </span>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -323,7 +435,7 @@ export default function Game() {
           )}
 
           {/* ── banner ── */}
-          {hud.banner && hud.phase === "playing" && !hud.paused && (
+          {hud.banner && hud.phase === "playing" && !hud.paused && !hud.inventoryOpen && (
             <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center">
               <div className="animate-banner text-center">
                 <div className="font-pixel text-2xl tracking-wider text-[#f2ead9] sm:text-4xl" style={{ textShadow: "3px 3px 0 #7a1f1f, 6px 6px 0 rgba(0,0,0,.7)" }}>
@@ -339,7 +451,7 @@ export default function Game() {
           )}
 
           {/* ── touch controls ── */}
-          {touchMode && hud.phase === "playing" && !hud.paused && (
+          {touchMode && hud.phase === "playing" && !hud.paused && !hud.inventoryOpen && (
             <>
               <div
                 ref={joyZoneRef}
@@ -394,7 +506,35 @@ export default function Game() {
               </h1>
               <p className="font-pixel text-[7px] tracking-widest text-[#9d8fc4] sm:text-[10px]">DEFEND THE KEEP · SURVIVE THE HORDE</p>
 
-              <div className="mt-1 flex flex-wrap items-center justify-center gap-2 sm:mt-2 sm:gap-3">
+              <div className="panel flex items-center gap-2 px-2 py-1">
+                <button
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    setSelectedLevel((lv) => Math.max(1, lv - 1));
+                  }}
+                  disabled={selectedLevel <= 1}
+                  className="pixel-btn flex h-6 w-6 items-center justify-center bg-[#2a2340] p-0 text-[#f2ead9] disabled:opacity-40"
+                  aria-label="Previous level"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <span className="font-pixel min-w-[104px] text-center text-[8px] text-[#ffd23a] sm:text-[9px]">
+                  LEVEL {String(selectedLevel).padStart(2, "0")}/{MAX_CAMPAIGN_LEVEL}
+                </span>
+                <button
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    setSelectedLevel((lv) => Math.min(MAX_CAMPAIGN_LEVEL, lv + 1));
+                  }}
+                  disabled={selectedLevel >= MAX_CAMPAIGN_LEVEL}
+                  className="pixel-btn flex h-6 w-6 items-center justify-center bg-[#2a2340] p-0 text-[#f2ead9] disabled:opacity-40"
+                  aria-label="Next level"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="mt-1 flex flex-wrap items-center justify-center gap-2 sm:mt-1 sm:gap-3">
                 <button onClick={startGame} className="pixel-btn bg-[#d23c3c] px-6 py-2.5 text-xs text-white sm:px-9 sm:py-3.5 sm:text-base">
                   BEGIN THE CRUSADE
                 </button>
@@ -417,7 +557,7 @@ export default function Game() {
                   <span className="font-pixel text-[7px] leading-relaxed text-[#c9b8e8] sm:text-[8px]">
                     WASD / ARROWS — MOVE
                     <br />
-                    SPACE — ATTACK · P — PAUSE
+                    SPACE — ATTACK · I — INVENTORY
                   </span>
                 </div>
                 {touchMode && (
@@ -442,7 +582,7 @@ export default function Game() {
           )}
 
           {/* ── pause overlay ── */}
-          {hud.phase === "playing" && hud.paused && (
+          {hud.phase === "playing" && hud.paused && !hud.inventoryOpen && (
             <div className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-4 bg-[#0b0912]/80 p-4">
               <div className="font-pixel text-xl text-[#f2ead9] sm:text-2xl" style={{ textShadow: "3px 3px 0 #000" }}>PAUSED</div>
               <div className="flex flex-col items-center gap-2.5 sm:flex-row">
@@ -452,6 +592,15 @@ export default function Game() {
               </div>
             </div>
           )}
+
+          {/* ── inventory overlay ── */}
+          <InventoryModal
+            hud={hud}
+            onClose={() => engine()?.closeInventory()}
+            onBuyUpgrade={buyUpgrade}
+            onBuyItem={buyItem}
+            onUseItem={(k) => useItem(k)}
+          />
 
           {/* ── game over overlay ── */}
           {hud.phase === "gameover" && (
@@ -491,8 +640,9 @@ export default function Game() {
         <div className="font-pixel mt-3 flex flex-wrap items-center justify-center gap-3 text-[7px] tracking-wider text-[#5c4f7e] sm:gap-4 sm:text-[8px]">
           {!touchMode && (
             <>
-              <span>WASD / ARROWS — MOVE</span>
+              <span>WASD — MOVE</span>
               <span>SPACE — ATTACK</span>
+              <span>I — INVENTORY</span>
               <span>P — PAUSE</span>
               <span>M — MUTE</span>
             </>

@@ -10,6 +10,8 @@ export const PAL = {
   silver3: "#74809a",
   red: "#d23c3c",
   redDark: "#8e2222",
+  blue: "#3b82d6",
+  blueDark: "#214e8a",
   gold: "#e8b13a",
   orange: "#ff8a2a",
   yellow: "#f5d854",
@@ -107,6 +109,67 @@ const KNIGHT_PAL: Record<string, string> = {
   s: PAL.silver3,
   K: PAL.outline,
   C: PAL.red,
+  G: PAL.gold,
+};
+
+const ALLY_PAL: Record<string, string> = {
+  o: PAL.outline,
+  S: PAL.silver2,
+  s: PAL.silver3,
+  K: PAL.outline,
+  C: PAL.blue,
+  G: "#9fd3ff",
+};
+
+const ARCHER_A = [
+  "...oooo...",
+  "..oBBBBoo.",
+  ".oBBBBBBBo",
+  ".oBSSSSSBo",
+  ".oBSKSKSBo",
+  "..oSSSSSo.",
+  ".oBGGGGGBo",
+  "oGBBBBBBG.",
+  ".oBGBBBGBo",
+  "..oBo.oBo.",
+  "..oBo.oBo.",
+];
+
+const ARCHER_B = [
+  "...oooo...",
+  "..oBBBBoo.",
+  ".oBBBBBBBo",
+  ".oBSSSSSBo",
+  ".oBSKSKSBo",
+  "..oSSSSSo.",
+  ".oBGGGGGBo",
+  ".GBBBBBGGo",
+  ".oBGBBBGBo",
+  "..oBo.oBo.",
+  "..oBo.oBo.",
+];
+
+const ARCHER_PAL: Record<string, string> = {
+  o: PAL.outline,
+  B: PAL.blue,
+  G: PAL.gold,
+  S: "#f0c89c",
+  K: PAL.outline,
+};
+
+const COIN = [
+  "..ooo..",
+  ".oYYYo.",
+  "oYGGGYo",
+  "oYGYGYo",
+  "oYGGGYo",
+  ".oYYYo.",
+  "..ooo..",
+];
+
+const COIN_PAL: Record<string, string> = {
+  o: PAL.outline,
+  Y: PAL.yellow,
   G: PAL.gold,
 };
 
@@ -215,6 +278,43 @@ const ORC_B = [
   "..oGG..GGo..",
   "..oGo..oGo..",
 ];
+
+const ENEMY_ARCHER_A = [
+  "...oooo...",
+  "..oRRRRo..",
+  ".oRRRRRRo.",
+  ".oRKKKKRo.",
+  ".oRKYKYRo.",
+  "..oRRRRo..",
+  ".oRDDDDRo.",
+  "oBRDDDDDo.",
+  ".oBDDDDDo.",
+  "..oDo.oDo.",
+  "..oDo.oDo.",
+];
+
+const ENEMY_ARCHER_B = [
+  "...oooo...",
+  "..oRRRRo..",
+  ".oRRRRRRo.",
+  ".oRKKKKRo.",
+  ".oRKYKYRo.",
+  "..oRRRRo..",
+  ".oRDDDDRo.",
+  ".BRDDDDDo.",
+  ".oBDDDDDo.",
+  ".oDo...oDo",
+  ".oDo...oDo",
+];
+
+const ENEMY_ARCHER_PAL: Record<string, string> = {
+  o: PAL.outline,
+  R: PAL.redDark,
+  D: "#4a202a",
+  B: "#a86d3c",
+  K: PAL.outline,
+  Y: PAL.orange,
+};
 
 const ORC_PAL: Record<string, string> = {
   o: PAL.outline,
@@ -325,6 +425,13 @@ export interface SpriteSet {
   knightB: HTMLCanvasElement;
   knightAWhite: HTMLCanvasElement;
   knightBWhite: HTMLCanvasElement;
+  allyA: HTMLCanvasElement;
+  allyB: HTMLCanvasElement;
+  allyAWhite: HTMLCanvasElement;
+  allyBWhite: HTMLCanvasElement;
+  archerA: HTMLCanvasElement;
+  archerB: HTMLCanvasElement;
+  coin: HTMLCanvasElement;
   goblinA: HTMLCanvasElement;
   goblinB: HTMLCanvasElement;
   goblinWhite: HTMLCanvasElement;
@@ -337,6 +444,9 @@ export interface SpriteSet {
   ogreA: HTMLCanvasElement;
   ogreB: HTMLCanvasElement;
   ogreWhite: HTMLCanvasElement;
+  enemyArcherA: HTMLCanvasElement;
+  enemyArcherB: HTMLCanvasElement;
+  enemyArcherWhite: HTMLCanvasElement;
   heart: HTMLCanvasElement;
   rock: HTMLCanvasElement;
   rockDark: HTMLCanvasElement;
@@ -345,6 +455,11 @@ export interface SpriteSet {
 export function buildSprites(): SpriteSet {
   const knightA = bake(KNIGHT_A, KNIGHT_PAL);
   const knightB = bake(KNIGHT_B, KNIGHT_PAL);
+  const allyA = bake(KNIGHT_A, ALLY_PAL);
+  const allyB = bake(KNIGHT_B, ALLY_PAL);
+  const archerA = bake(ARCHER_A, ARCHER_PAL);
+  const archerB = bake(ARCHER_B, ARCHER_PAL);
+  const coin = bake(COIN, COIN_PAL);
   const goblinA = bake(GOBLIN_A, GOBLIN_PAL);
   const goblinB = bake(GOBLIN_B, GOBLIN_PAL);
   const goblinBase = goblinA;
@@ -357,6 +472,8 @@ export function buildSprites(): SpriteSet {
   const ogreA = bake(OGRE_A, OGRE_PAL);
   const ogreB = bake(OGRE_B, OGRE_PAL);
   const ogreBase = ogreA;
+  const enemyArcherA = bake(ENEMY_ARCHER_A, ENEMY_ARCHER_PAL);
+  const enemyArcherB = bake(ENEMY_ARCHER_B, ENEMY_ARCHER_PAL);
   const heart = bake(HEART, HEART_PAL);
   const rock = bake(ROCK_A, DECOR_PAL);
   const rockDark = bake(ROCK_B, {
@@ -369,6 +486,13 @@ export function buildSprites(): SpriteSet {
     knightB,
     knightAWhite: whiteVersion(knightA),
     knightBWhite: whiteVersion(knightB),
+    allyA,
+    allyB,
+    allyAWhite: whiteVersion(allyA),
+    allyBWhite: whiteVersion(allyB),
+    archerA,
+    archerB,
+    coin,
     goblinA,
     goblinB,
     goblinWhite: whiteVersion(goblinBase),
@@ -381,6 +505,9 @@ export function buildSprites(): SpriteSet {
     ogreA,
     ogreB,
     ogreWhite: whiteVersion(ogreBase),
+    enemyArcherA,
+    enemyArcherB,
+    enemyArcherWhite: whiteVersion(enemyArcherA),
     heart,
     rock,
     rockDark,

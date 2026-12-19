@@ -4,13 +4,34 @@ import { Sfx } from "./audio";
 // ─── Types ───────────────────────────────────────────────────
 
 export type Phase = "menu" | "playing" | "gameover";
-export type EnemyType = "goblin" | "skeleton" | "orc" | "ogre";
+export type EnemyType = "goblin" | "skeleton" | "orc" | "ogre" | "archer";
+export type UpgradeKey = "soldier" | "archer" | "blade" | "armor";
+export type ItemKey = "potion" | "repair" | "banner";
+
+export const MAX_SOLDIERS = 6; // player + 5 allied footmen
+export const MAX_ARCHERS = 3;
+export const MAX_GEAR = 5;
+
+export const UPGRADE_COSTS: Record<UpgradeKey, number[]> = {
+  soldier: [70, 120, 190, 280, 400], // buys soldier #2..#6
+  archer: [110, 190, 300], // buys archer #1..#3
+  blade: [60, 110, 180, 270], // upgrades LV 1..5
+  armor: [50, 95, 160, 240], // upgrades LV 1..5
+};
+
+export const ITEM_COSTS: Record<ItemKey, number> = {
+  potion: 40,
+  repair: 55,
+  banner: 90,
+};
 
 export interface HudState {
   phase: Phase;
   paused: boolean;
+  inventoryOpen: boolean;
   score: number;
   best: number;
+  gold: number;
   mult: number;
   level: number;
   remaining: number;
@@ -18,6 +39,16 @@ export interface HudState {
   fortMax: number;
   playerHp: number;
   playerMax: number;
+  army: number;
+  maxArmy: number;
+  archers: number;
+  blade: number;
+  armor: number;
+  potions: number;
+  repairs: number;
+  banners: number;
+  bannerActiveT: number;
+  canAffordAny: boolean;
   muted: boolean;
   banner: string | null;
   bannerSub: string | null;
@@ -37,6 +68,7 @@ interface Enemy {
   attackRange: number;
   attackDmg: number;
   attackCd: number;
+  rangedCd: number;
   atkT: number;
   spawnT: number;
   hitT: number;
@@ -71,6 +103,52 @@ interface HeartDrop {
   y: number;
   life: number;
   t: number;
+}
+
+interface Ally {
+  id: number;
+  slot: number;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  facing: number;
+  walkT: number;
+  swingT: number;
+  swingCd: number;
+  swingHit: boolean;
+  swingAlt: boolean;
+  hurtT: number;
+  invulnT: number;
+  respawnT: number;
+  kx: number;
+  ky: number;
+}
+
+interface Archer {
+  slot: number;
+  x: number;
+  y: number;
+  cd: number;
+  shootT: number;
+}
+
+interface Arrow {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  dmg: number;
+  life: number;
+  fromEnemy: boolean;
+}
+
+interface CoinFx {
+  x: number;
+  y: number;
+  vy: number;
+  life: number;
+  max: number;
 }
 
 // ─── Constants ───────────────────────────────────────────────
@@ -143,39 +221,88 @@ function shuffle<T>(arr: T[]): T[] {
 function enemyStats(type: EnemyType, level: number) {
   switch (type) {
     case "goblin":
-      return { hp: 1 + Math.floor((level - 1) / 4), speed: 31 + level * 2.2, r: 9, attackRange: 10, attackDmg: 4, attackCd: 1.1, score: 10, scale: 2 };
+      return { hp: 5 + level, speed: 35 + level * 2.6, r: 9, attackRange: 10, attackDmg: 7, attackCd: 0.95, score: 12, gold: 10, scale: 2 };
     case "skeleton":
-      return { hp: 2 + Math.floor(level / 3), speed: 47 + level * 2.4, r: 9, attackRange: 14, attackDmg: 10, attackCd: 1.0, score: 15, scale: 2 };
+      return { hp: 9 + Math.floor(level * 1.5), speed: 50 + level * 2.8, r: 9, attackRange: 14, attackDmg: 14, attackCd: 0.9, score: 18, gold: 14, scale: 2 };
+    case "archer":
+      return { hp: 7 + level, speed: 30 + level * 1.6, r: 9, attackRange: 135, attackDmg: 9 + Math.floor(level / 3), attackCd: 1.85, score: 22, gold: 18, scale: 2 };
     case "orc":
-      return { hp: 4 + Math.floor(level * 0.8), speed: 24 + level * 1.4, r: 11, attackRange: 14, attackDmg: 9, attackCd: 1.4, score: 25, scale: 2 };
+      return { hp: 15 + level * 2, speed: 28 + level * 1.8, r: 11, attackRange: 14, attackDmg: 15, attackCd: 1.2, score: 30, gold: 24, scale: 2 };
     case "ogre":
-      return { hp: 12 + 5 * Math.floor(level / 5), speed: 17, r: 19, attackRange: 22, attackDmg: 24, attackCd: 1.9, score: 150, scale: 3 };
+      return { hp: 55 + 18 * Math.floor(level / 5), speed: 20, r: 19, attackRange: 22, attackDmg: 32, attackCd: 1.65, score: 180, gold: 120, scale: 3 };
   }
+}
+
+export const MAX_CAMPAIGN_LEVEL = 15;
+
+const LEVEL_NAMES: Record<number, string> = {
+  1: "FIRST ASSAULT",
+  2: "BOWMEN RAID",
+  3: "IRON SIEGE",
+  4: "BONE STORM",
+  5: "OGRE WARLORD",
+  6: "ARROW RAIN",
+  7: "BLOOD MARCH",
+  8: "SIEGE VOLLEY",
+  9: "WARHORDE",
+  10: "TWIN OGRES",
+  11: "DARK CITADEL",
+  12: "CRIMSON SKIES",
+  13: "DEATH LEGION",
+  14: "IRON JUGGERNAUT",
+  15: "FINAL CRUSADE",
+};
+
+function levelSubtitle(level: number) {
+  return LEVEL_NAMES[level] ?? "ENDLESS SIEGE";
 }
 
 function buildLevel(level: number): EnemyType[] {
   const list: EnemyType[] = [];
-  const goblins = 6 + level * 3;
-  const skeletons = level >= 2 ? 2 + level * 2 : 0;
-  const orcs = level >= 3 ? (level - 2) * 2 : 0;
+  let goblins = 6 + level * 3;
+  let skeletons = level >= 2 ? 3 + level * 2 : 1;
+  let enemyArchers = 2 + Math.ceil(level * 1.0);
+  let orcs = level >= 2 ? Math.max(1, (level - 1) * 2) : 0;
+  let ogres = 0;
+
+  if (level === 2) enemyArchers += 3;
+  else if (level === 4) skeletons += 5;
+  else if (level === 5) ogres = 1;
+  else if (level === 6) enemyArchers += 5;
+  else if (level === 7) orcs += 4;
+  else if (level === 8) enemyArchers += 6;
+  else if (level === 10) ogres = 2;
+  else if (level === 12) enemyArchers += 8;
+  else if (level === 13) skeletons += 10;
+  else if (level === 14) {
+    ogres = 1;
+    orcs += 6;
+  } else if (level === 15) ogres = 3;
+  else if (level > 15 && level % 5 === 0) ogres = 2 + Math.floor((level - 15) / 5);
+
   for (let i = 0; i < goblins; i++) list.push("goblin");
   for (let i = 0; i < skeletons; i++) list.push("skeleton");
+  for (let i = 0; i < enemyArchers; i++) list.push("archer");
   for (let i = 0; i < orcs; i++) list.push("orc");
 
-  if (level % 5 === 0) {
-    shuffle(list);
-    const bossAt = Math.floor(list.length * 0.55);
-    list.splice(bossAt, 0, "ogre");
-    const escorts = 3 + Math.floor(level / 5);
-    for (let i = 0; i < escorts; i++) list.splice(bossAt + 1 + i, 0, level % 5 === 0 && i % 2 === 0 ? "orc" : "skeleton");
-  } else {
-    shuffle(list);
+  shuffle(list);
+
+  if (ogres > 0) {
+    for (let b = 0; b < ogres; b++) {
+      const pos = Math.floor(list.length * ((b + 1) / (ogres + 1)));
+      list.splice(pos, 0, "ogre");
+      const escorts = 2 + Math.floor(level / 5);
+      for (let i = 0; i < escorts; i++) {
+        const pick: EnemyType = i % 3 === 0 ? "orc" : i % 3 === 1 ? "archer" : "skeleton";
+        list.splice(pos + 1 + i, 0, pick);
+      }
+    }
   }
   return list;
 }
 
 function spawnInterval(level: number) {
-  return Math.max(0.42, 1.35 - level * 0.09);
+  return Math.max(0.28, 1.2 - level * 0.08);
 }
 
 // ─── Engine ───────────────────────────────────────────────────
@@ -207,8 +334,11 @@ export class Engine {
   // game state
   phase: Phase = "menu";
   paused = false;
+  inventoryOpen = false;
+  defaultStartLevel = 1;
   score = 0;
   best = 0;
+  gold = 80;
   mult = 1;
   combo = 0;
   comboT = 0;
@@ -217,6 +347,16 @@ export class Engine {
   fortHp = 100;
   fortMax = 100;
   gameOverReason: string | null = null;
+
+  // army & inventory
+  soldiers = 1;
+  archerCount = 0;
+  bladeLvl = 1;
+  armorLvl = 1;
+  potions = 1;
+  repairs = 0;
+  banners = 0;
+  bannerActiveT = 0;
 
   // banner
   banner: string | null = null;
@@ -240,6 +380,10 @@ export class Engine {
     ky: 0,
   };
 
+  private allies: Ally[] = [];
+  private archers: Archer[] = [];
+  private arrows: Arrow[] = [];
+  private coins: CoinFx[] = [];
   private enemies: Enemy[] = [];
   private particles: Particle[] = [];
   private texts: FloatText[] = [];
@@ -249,6 +393,7 @@ export class Engine {
   private levelClearing = false;
   private levelClearT = 0;
   private enemyId = 0;
+  private allyId = 0;
   private smokeT = 0;
 
   // effects
@@ -387,22 +532,37 @@ export class Engine {
     document.removeEventListener("visibilitychange", this.onVisibility);
   }
 
-  startGame() {
+  startGame(startLevel?: number) {
+    const lv = clamp(Math.floor(startLevel ?? this.defaultStartLevel), 1, MAX_CAMPAIGN_LEVEL);
+    this.defaultStartLevel = lv;
     this.sfx.ensure();
     this.sfx.uiClick();
     this.score = 0;
+    this.gold = 80 + (lv - 1) * 90;
     this.mult = 1;
     this.combo = 0;
     this.comboT = 0;
     this.kills = 0;
     this.fortHp = this.fortMax;
+    this.soldiers = 1;
+    this.archerCount = 0;
+    this.bladeLvl = 1;
+    this.armorLvl = 1;
+    this.potions = 1;
+    this.repairs = 0;
+    this.banners = 0;
+    this.bannerActiveT = 0;
+    this.allies = [];
+    this.archers = [];
+    this.arrows = [];
+    this.coins = [];
     this.enemies = [];
     this.particles = [];
     this.texts = [];
     this.hearts = [];
     this.player.x = W / 2;
     this.player.y = FORT.y - 34;
-    this.player.hp = PLAYER.HP;
+    this.player.hp = this.playerMaxHp();
     this.player.facing = -Math.PI / 2;
     this.player.swingT = 0;
     this.player.swingCd = 0;
@@ -412,13 +572,19 @@ export class Engine {
     this.gameOverReason = null;
     this.phase = "playing";
     this.paused = false;
+    this.inventoryOpen = false;
     this.whiteFlash = 0.35;
-    this.startLevel(1);
+    this.startLevel(lv);
   }
 
   quitToMenu() {
     this.phase = "menu";
     this.paused = false;
+    this.inventoryOpen = false;
+    this.allies = [];
+    this.archers = [];
+    this.arrows = [];
+    this.coins = [];
     this.enemies = [];
     this.spawnQueue = [];
     this.texts = [];
@@ -427,19 +593,253 @@ export class Engine {
     this.banner = null;
   }
 
+  private playerMaxHp() {
+    return PLAYER.HP + (this.armorLvl - 1) * 25;
+  }
+
+  private allyMaxHp() {
+    return 75 + (this.armorLvl - 1) * 25;
+  }
+
+  private playerDmg() {
+    return PLAYER.DMG + (this.bladeLvl - 1);
+  }
+
+  private playerRange() {
+    return PLAYER.RANGE + (this.bladeLvl - 1) * 4;
+  }
+
+  private dmgReduction() {
+    return 1 - (this.armorLvl - 1) * 0.08;
+  }
+
+  private allyHome(slot: number) {
+    const spots = [
+      { x: FORT.x + 28, y: FORT.y - 32 },
+      { x: FORT.x + FORT.w - 28, y: FORT.y - 32 },
+      { x: FORT.x - 16, y: FORT.y + 8 },
+      { x: FORT.x + FORT.w + 16, y: FORT.y + 8 },
+      { x: FORT_CENTER.x, y: FORT.y - 58 },
+    ];
+    return spots[slot % spots.length];
+  }
+
+  private archerSpot(slot: number) {
+    const spots = [
+      { x: FORT.x + 21, y: FORT.y - 12 },
+      { x: FORT.x + FORT.w - 21, y: FORT.y - 12 },
+      { x: FORT_CENTER.x, y: FORT.y - 2 },
+    ];
+    return spots[slot % spots.length];
+  }
+
+  private spawnAlly(slot: number) {
+    const home = this.allyHome(slot);
+    const maxHp = this.allyMaxHp();
+    this.allies.push({
+      id: this.allyId++,
+      slot,
+      x: FORT_CENTER.x,
+      y: FORT.y - 10,
+      hp: maxHp,
+      maxHp,
+      facing: -Math.PI / 2,
+      walkT: Math.random() * 6,
+      swingT: 0,
+      swingCd: 0.25,
+      swingHit: false,
+      swingAlt: false,
+      hurtT: 0,
+      invulnT: 0.6,
+      respawnT: 0,
+      kx: 0,
+      ky: 0,
+    });
+    this.burst(home.x, home.y, ["#3b82d6", "#9fd3ff", "#ffd23a"], 10, 55, 2);
+    this.addText(FORT_CENTER.x, FORT.y - 24, `ARMY ${this.soldiers}!`, "#9fd3ff", 9);
+  }
+
+  private canAffordAnyUpgrade() {
+    if (this.soldiers < MAX_SOLDIERS && this.gold >= UPGRADE_COSTS.soldier[this.soldiers - 1]) return true;
+    if (this.archerCount < MAX_ARCHERS && this.gold >= UPGRADE_COSTS.archer[this.archerCount]) return true;
+    if (this.bladeLvl < MAX_GEAR && this.gold >= UPGRADE_COSTS.blade[this.bladeLvl - 1]) return true;
+    if (this.armorLvl < MAX_GEAR && this.gold >= UPGRADE_COSTS.armor[this.armorLvl - 1]) return true;
+    return false;
+  }
+
+  toggleInventory() {
+    if (this.phase !== "playing") return;
+    this.sfx.ensure();
+    this.sfx.uiClick();
+    this.inventoryOpen = !this.inventoryOpen;
+    this.pushHud();
+  }
+
+  closeInventory() {
+    if (!this.inventoryOpen) return;
+    this.sfx.uiClick();
+    this.inventoryOpen = false;
+    this.pushHud();
+  }
+
+  buyUpgrade(key: UpgradeKey): boolean {
+    if (this.phase !== "playing") return false;
+    this.sfx.ensure();
+    if (key === "soldier") {
+      if (this.soldiers >= MAX_SOLDIERS) return false;
+      const cost = UPGRADE_COSTS.soldier[this.soldiers - 1];
+      if (this.gold < cost) {
+        this.sfx.deny();
+        return false;
+      }
+      this.gold -= cost;
+      const slot = this.soldiers - 1;
+      this.soldiers++;
+      this.spawnAlly(slot);
+      this.sfx.rally();
+      this.pushHud();
+      return true;
+    }
+    if (key === "archer") {
+      if (this.archerCount >= MAX_ARCHERS) return false;
+      const cost = UPGRADE_COSTS.archer[this.archerCount];
+      if (this.gold < cost) {
+        this.sfx.deny();
+        return false;
+      }
+      this.gold -= cost;
+      const spot = this.archerSpot(this.archerCount);
+      this.archers.push({ slot: this.archerCount, x: spot.x, y: spot.y, cd: 0.4, shootT: 0 });
+      this.archerCount++;
+      this.burst(spot.x, spot.y, ["#3b82d6", "#ffd23a", "#eef2fb"], 10, 48, 2);
+      this.addText(spot.x, spot.y - 12, `ARCHER ${this.archerCount}!`, "#9fd3ff", 8);
+      this.sfx.buy();
+      this.pushHud();
+      return true;
+    }
+    if (key === "blade") {
+      if (this.bladeLvl >= MAX_GEAR) return false;
+      const cost = UPGRADE_COSTS.blade[this.bladeLvl - 1];
+      if (this.gold < cost) {
+        this.sfx.deny();
+        return false;
+      }
+      this.gold -= cost;
+      this.bladeLvl++;
+      this.burst(this.player.x, this.player.y - 10, ["#eef2fb", "#ffd23a"], 12, 65, 2);
+      this.addText(this.player.x, this.player.y - 26, `BLADE LV ${this.bladeLvl}`, "#ffd23a", 8);
+      this.sfx.buy();
+      this.pushHud();
+      return true;
+    }
+    if (key === "armor") {
+      if (this.armorLvl >= MAX_GEAR) return false;
+      const cost = UPGRADE_COSTS.armor[this.armorLvl - 1];
+      if (this.gold < cost) {
+        this.sfx.deny();
+        return false;
+      }
+      this.gold -= cost;
+      this.armorLvl++;
+      this.player.hp = Math.min(this.playerMaxHp(), this.player.hp + 25);
+      for (const a of this.allies) {
+        a.maxHp = this.allyMaxHp();
+        if (a.respawnT <= 0) a.hp = Math.min(a.maxHp, a.hp + 25);
+      }
+      this.burst(this.player.x, this.player.y - 10, ["#9fd3ff", "#eef2fb"], 12, 60, 2);
+      this.addText(this.player.x, this.player.y - 26, `ARMOR LV ${this.armorLvl}`, "#9fd3ff", 8);
+      this.sfx.buy();
+      this.pushHud();
+      return true;
+    }
+    return false;
+  }
+
+  buyItem(key: ItemKey): boolean {
+    if (this.phase !== "playing") return false;
+    this.sfx.ensure();
+    const cost = ITEM_COSTS[key];
+    if (this.gold < cost) {
+      this.sfx.deny();
+      return false;
+    }
+    this.gold -= cost;
+    if (key === "potion") this.potions++;
+    else if (key === "repair") this.repairs++;
+    else if (key === "banner") this.banners++;
+    this.sfx.buy();
+    this.pushHud();
+    return true;
+  }
+
+  useItem(key: ItemKey): boolean {
+    if (this.phase !== "playing") return false;
+    this.sfx.ensure();
+    if (key === "potion") {
+      if (this.potions <= 0) {
+        this.sfx.deny();
+        return false;
+      }
+      this.potions--;
+      this.player.hp = Math.min(this.playerMaxHp(), this.player.hp + 45);
+      for (const a of this.allies) {
+        if (a.respawnT <= 0) a.hp = Math.min(a.maxHp, a.hp + 30);
+      }
+      this.burst(this.player.x, this.player.y - 10, ["#6ee07a", "#ffffff"], 12, 55, 2);
+      this.addText(this.player.x, this.player.y - 26, "+45 HP", "#6ee07a", 8);
+      this.sfx.potion();
+      this.pushHud();
+      return true;
+    }
+    if (key === "repair") {
+      if (this.repairs <= 0) {
+        this.sfx.deny();
+        return false;
+      }
+      this.repairs--;
+      this.fortHp = Math.min(this.fortMax, this.fortHp + 35);
+      this.burst(FORT_CENTER.x, FORT.y + 8, ["#ffd23a", "#9fd3ff", "#eef2fb"], 14, 65, 2);
+      this.addText(FORT_CENTER.x, FORT.y - 14, "KEEP +35", "#6ee07a", 9);
+      this.sfx.buy();
+      this.pushHud();
+      return true;
+    }
+    if (key === "banner") {
+      if (this.banners <= 0) {
+        this.sfx.deny();
+        return false;
+      }
+      this.banners--;
+      this.bannerActiveT = 10;
+      this.whiteFlash = 0.2;
+      this.burst(this.player.x, this.player.y - 10, ["#ffd23a", "#ff8a2a", "#ffffff"], 18, 80, 2);
+      this.addText(W / 2, 108, "WAR CRY!", "#ffd23a", 12);
+      this.sfx.rally();
+      this.pushHud();
+      return true;
+    }
+    return false;
+  }
+
   private startLevel(n: number) {
     this.level = n;
     this.spawnQueue = buildLevel(n);
     this.spawnT = 1.2;
     this.levelClearing = false;
     this.banner = `LEVEL ${n}`;
-    this.bannerSub = n % 5 === 0 ? "A BOSS APPROACHES" : "SURVIVE THE HORDE";
+    this.bannerSub = levelSubtitle(n);
     this.bannerT = 2.2;
     this.sfx.levelUp();
   }
 
   togglePause() {
     if (this.phase !== "playing") return;
+    if (this.inventoryOpen) {
+      this.inventoryOpen = false;
+      this.sfx.uiClick();
+      this.pushHud();
+      return;
+    }
     this.paused = !this.paused;
     this.sfx.uiClick();
   }
@@ -469,9 +869,18 @@ export class Engine {
 
     if (e.code === "Enter") {
       if (this.phase === "menu" || this.phase === "gameover") this.startGame();
+      else if (this.inventoryOpen) this.closeInventory();
       else if (this.paused) this.togglePause();
     }
-    if (e.code === "KeyP" || e.code === "Escape") this.togglePause();
+    if (e.code === "KeyI" || e.code === "KeyB") this.toggleInventory();
+    if (e.code === "KeyQ") this.useItem("potion");
+    if (e.code === "KeyR") this.useItem("repair");
+    if (e.code === "KeyE") this.useItem("banner");
+    if (e.code === "Escape") {
+      if (this.inventoryOpen) this.closeInventory();
+      else this.togglePause();
+    }
+    if (e.code === "KeyP") this.togglePause();
     if (e.code === "KeyM") this.toggleMute();
   };
 
@@ -552,6 +961,7 @@ export class Engine {
       attackRange: stats.attackRange,
       attackDmg: stats.attackDmg,
       attackCd: 0.6 + Math.random() * 0.6,
+      rangedCd: 1.5 + Math.random() * 1.4,
       atkT: 0,
       spawnT: 0.45,
       hitT: 0,
@@ -583,11 +993,15 @@ export class Engine {
     const stats = enemyStats(e.type, this.level);
     const pts = stats.score * this.mult;
     this.score += pts;
-    this.addText(e.x, e.y - (e.type === "ogre" ? 46 : 26), `+${pts}`, e.type === "ogre" ? "#ffffff" : "#ffd23a", e.type === "ogre" ? 12 : 8);
+    const goldGain = stats.gold;
+    this.gold += goldGain;
+    this.coins.push({ x: e.x, y: e.y - 10, vy: -34, life: 0.65, max: 0.65 });
+    this.addText(e.x, e.y - (e.type === "ogre" ? 46 : 26), `+${goldGain}G`, "#ffd23a", e.type === "ogre" ? 11 : 7);
 
     const colors =
       e.type === "goblin" ? ["#54b150", "#2e7a33", "#1e4a26"] :
       e.type === "skeleton" ? ["#e8e6d8", "#b3af9c", "#6b685a"] :
+      e.type === "archer" ? ["#8e2222", "#4a202a", "#ff8a2a"] :
       e.type === "orc" ? ["#5f8a3b", "#3f5c26", "#f2ecd8"] :
       ["#7d5a8c", "#4e3358", "#ff4a3a"];
     this.burst(e.x, e.y - 6, colors, e.type === "ogre" ? 34 : 12, e.type === "ogre" ? 110 : 80, 3, 160);
@@ -622,18 +1036,19 @@ export class Engine {
     }
   }
 
-  private damagePlayer(dmg: number, from: Enemy) {
+  private damagePlayerAt(dmg: number, fromX: number, fromY: number) {
     if (this.player.invulnT > 0) return;
+    const finalDmg = Math.max(1, Math.round(dmg * this.dmgReduction()));
     const p = this.player;
-    p.hp -= dmg;
+    p.hp -= finalDmg;
     p.invulnT = 0.9;
     p.hurtT = 0.12;
     this.redFlash = 0.35;
     this.shake(0.22, 4);
     this.sfx.hurt();
-    const ang = Math.atan2(p.y - from.y, p.x - from.x);
-    p.kx += Math.cos(ang) * 150;
-    p.ky += Math.sin(ang) * 150;
+    const ang = Math.atan2(p.y - fromY, p.x - fromX);
+    p.kx += Math.cos(ang) * 140;
+    p.ky += Math.sin(ang) * 140;
     this.burst(p.x, p.y - 10, ["#d23c3c", "#8e2222"], 8, 90, 2, 140);
     if (p.hp <= 0) {
       p.hp = 0;
@@ -641,9 +1056,35 @@ export class Engine {
     }
   }
 
+  private damagePlayer(dmg: number, from: Enemy) {
+    this.damagePlayerAt(dmg, from.x, from.y);
+  }
+
+  private damageAllyAt(a: Ally, dmg: number, fromX: number, fromY: number) {
+    if (a.invulnT > 0 || a.respawnT > 0) return;
+    const finalDmg = Math.max(1, Math.round(dmg * this.dmgReduction()));
+    a.hp -= finalDmg;
+    a.invulnT = 0.55;
+    a.hurtT = 0.12;
+    const ang = Math.atan2(a.y - fromY, a.x - fromX);
+    a.kx += Math.cos(ang) * 85;
+    a.ky += Math.sin(ang) * 85;
+    this.burst(a.x, a.y - 10, ["#3b82d6", "#9fd3ff"], 5, 70, 2, 120);
+    if (a.hp <= 0) {
+      a.hp = 0;
+      a.respawnT = 6;
+      this.addText(a.x, a.y - 22, "RALLYING", "#9fd3ff", 7);
+    }
+  }
+
+  private damageAlly(a: Ally, dmg: number, from: Enemy) {
+    this.damageAllyAt(a, dmg, from.x, from.y);
+  }
+
   private gameOver(reason: "fort" | "player") {
     if (this.phase !== "playing") return;
     this.phase = "gameover";
+    this.inventoryOpen = false;
     this.gameOverReason = reason === "fort" ? "THE KEEP HAS FALLEN" : "YOU WERE SLAIN";
     this.best = Math.max(this.best, this.score);
     try {
@@ -685,8 +1126,16 @@ export class Engine {
       t.y -= 26 * dt;
     }
     this.texts = this.texts.filter((t) => t.life > 0);
+    for (const c of this.coins) {
+      c.life -= dt;
+      c.y += c.vy * dt;
+      c.vy += 45 * dt;
+    }
+    this.coins = this.coins.filter((c) => c.life > 0);
 
     if (this.phase !== "playing") return;
+
+    if (this.bannerActiveT > 0) this.bannerActiveT = Math.max(0, this.bannerActiveT - dt);
 
     // combo timer
     if (this.comboT > 0) {
@@ -699,6 +1148,9 @@ export class Engine {
 
     this.readInput();
     this.updatePlayer(dt);
+    this.updateAllies(dt);
+    this.updateArchers(dt);
+    this.updateArrows(dt);
     this.updateEnemies(dt);
     this.updateHearts(dt);
 
@@ -737,10 +1189,16 @@ export class Engine {
       this.levelClearing = true;
       this.levelClearT = 2.6;
       const bonus = 20 * this.level;
+      const goldBonus = 30 + this.level * 15;
       this.score += bonus;
+      this.gold += goldBonus;
       this.fortHp = Math.min(this.fortMax, this.fortHp + 12);
+      for (const a of this.allies) {
+        a.respawnT = 0;
+        a.hp = a.maxHp;
+      }
       this.banner = "LEVEL CLEAR";
-      this.bannerSub = `+${bonus} BONUS  ·  KEEP +12`;
+      this.bannerSub = `+${goldBonus}G  ·  KEEP +12  ·  [I] SHOP`;
       this.bannerT = 2.2;
       this.sfx.levelUp();
     }
@@ -765,7 +1223,9 @@ export class Engine {
 
     if (len > 0.08) p.facing = Math.atan2(my, mx);
 
-    const speed = PLAYER.SPEED * (p.swingT > 0 ? 0.55 : 1);
+    const buffSpeed = this.bannerActiveT > 0 ? 1.35 : 1;
+    const buffCd = this.bannerActiveT > 0 ? 0.65 : 1;
+    const speed = PLAYER.SPEED * buffSpeed * (p.swingT > 0 ? 0.55 : 1);
     p.kx *= Math.max(0, 1 - 9 * dt);
     p.ky *= Math.max(0, 1 - 9 * dt);
     p.x += (mx * speed + p.kx) * dt;
@@ -805,9 +1265,9 @@ export class Engine {
     if (p.hurtT > 0) p.hurtT -= dt;
 
     const attackHeld = this.input.keyAttack || this.input.touchAttack;
-    if (attackHeld && p.swingCd <= 0 && this.phase === "playing" && !this.paused) {
+    if (attackHeld && p.swingCd <= 0 && this.phase === "playing" && !this.paused && !this.inventoryOpen) {
       p.swingT = PLAYER.SWING_DUR;
-      p.swingCd = PLAYER.SWING_CD;
+      p.swingCd = PLAYER.SWING_CD * buffCd;
       p.swingHit = false;
       p.swingAlt = !p.swingAlt;
       this.sfx.swing();
@@ -816,16 +1276,230 @@ export class Engine {
 
   private doSwingHit() {
     const p = this.player;
+    const range = this.playerRange();
+    const dmg = this.playerDmg();
     for (const e of [...this.enemies]) {
       if (e.spawnT > 0.3) continue;
       const d = dist(p.x, p.y, e.x, e.y);
-      if (d < PLAYER.RANGE + e.r) {
+      if (d < range + e.r) {
         const ang = Math.atan2(e.y - p.y, e.x - p.x);
         if (Math.abs(angDiff(ang, p.facing)) < PLAYER.ARC) {
-          this.damageEnemy(e, PLAYER.DMG, p.facing);
+          this.damageEnemy(e, dmg, p.facing);
         }
       }
     }
+  }
+
+  private updateAllies(dt: number) {
+    const buffSpeed = this.bannerActiveT > 0 ? 1.35 : 1;
+    const buffCd = this.bannerActiveT > 0 ? 0.65 : 1;
+    const range = PLAYER.RANGE * 0.85 + (this.bladeLvl - 1) * 3;
+    const dmg = Math.max(1, this.playerDmg() - 0.5);
+
+    for (const a of this.allies) {
+      if (a.respawnT > 0) {
+        a.respawnT -= dt;
+        if (a.respawnT <= 0) {
+          a.respawnT = 0;
+          a.hp = a.maxHp;
+          a.x = FORT_CENTER.x;
+          a.y = FORT.y - 12;
+          a.invulnT = 0.8;
+          this.burst(a.x, a.y - 8, ["#3b82d6", "#9fd3ff"], 8, 45, 2);
+          this.addText(a.x, a.y - 24, "BACK!", "#9fd3ff", 7);
+        }
+        continue;
+      }
+
+      if (a.invulnT > 0) a.invulnT -= dt;
+      if (a.hurtT > 0) a.hurtT -= dt;
+      if (a.swingCd > 0) a.swingCd -= dt;
+
+      // find closest active enemy
+      let target: Enemy | null = null;
+      let bestD = 210;
+      for (const e of this.enemies) {
+        if (e.spawnT > 0.25) continue;
+        const d = dist(a.x, a.y, e.x, e.y);
+        if (d < bestD) {
+          bestD = d;
+          target = e;
+        }
+      }
+
+      const home = this.allyHome(a.slot);
+      let mx = 0;
+      let my = 0;
+      if (target) {
+        const d = dist(a.x, a.y, target.x, target.y);
+        const ang = Math.atan2(target.y - a.y, target.x - a.x);
+        a.facing = ang;
+        if (d > target.r + 18) {
+          mx = Math.cos(ang);
+          my = Math.sin(ang);
+        } else if (a.swingCd <= 0) {
+          a.swingT = PLAYER.SWING_DUR;
+          a.swingCd = 0.62 * buffCd;
+          a.swingHit = false;
+          a.swingAlt = !a.swingAlt;
+          this.sfx.swing();
+        }
+      } else {
+        const dHome = dist(a.x, a.y, home.x, home.y);
+        if (dHome > 6) {
+          const ang = Math.atan2(home.y - a.y, home.x - a.x);
+          a.facing = ang;
+          mx = Math.cos(ang);
+          my = Math.sin(ang);
+        }
+      }
+
+      const sp = 68 * buffSpeed * (a.swingT > 0 ? 0.5 : 1);
+      a.kx *= Math.max(0, 1 - 9 * dt);
+      a.ky *= Math.max(0, 1 - 9 * dt);
+      a.x += (mx * sp + a.kx) * dt;
+      a.y += (my * sp + a.ky) * dt;
+
+      if (Math.hypot(mx, my) > 0.1) a.walkT += dt * 1.1;
+
+      if (a.swingT > 0) {
+        a.swingT -= dt;
+        const elapsed = PLAYER.SWING_DUR - a.swingT;
+        if (!a.swingHit && elapsed >= PLAYER.HIT_AT) {
+          a.swingHit = true;
+          for (const e of [...this.enemies]) {
+            if (e.spawnT > 0.3) continue;
+            const d = dist(a.x, a.y, e.x, e.y);
+            if (d < range + e.r) {
+              const ang = Math.atan2(e.y - a.y, e.x - a.x);
+              if (Math.abs(angDiff(ang, a.facing)) < 1.25) {
+                this.damageEnemy(e, dmg, a.facing);
+              }
+            }
+          }
+        }
+      }
+
+      // keep away from fort & walls
+      a.x = clamp(a.x, WALL + 8, W - WALL - 8);
+      a.y = clamp(a.y, WALL + 10, H - WALL - 2);
+      const nx = clamp(a.x, FORT.x, FORT.x + FORT.w);
+      const ny = clamp(a.y, FORT.y, FORT.y + FORT.h);
+      const dFort = dist(a.x, a.y, nx, ny);
+      if (dFort < PLAYER.R) {
+        const ang = Math.atan2(a.y - ny, a.x - nx);
+        a.x += Math.cos(ang) * (PLAYER.R - dFort);
+        a.y += Math.sin(ang) * (PLAYER.R - dFort);
+      }
+    }
+
+    // soft ally separation
+    for (let i = 0; i < this.allies.length; i++) {
+      for (let j = i + 1; j < this.allies.length; j++) {
+        const a = this.allies[i];
+        const b = this.allies[j];
+        if (a.respawnT > 0 || b.respawnT > 0) continue;
+        const d = dist(a.x, a.y, b.x, b.y);
+        if (d > 0 && d < 18) {
+          const ang = Math.atan2(b.y - a.y, b.x - a.x);
+          const push = (18 - d) * 0.25;
+          a.x -= Math.cos(ang) * push;
+          a.y -= Math.sin(ang) * push;
+          b.x += Math.cos(ang) * push;
+          b.y += Math.sin(ang) * push;
+        }
+      }
+    }
+  }
+
+  private updateArchers(dt: number) {
+    const buffCd = this.bannerActiveT > 0 ? 0.65 : 1;
+    const dmg = 1 + Math.floor(this.bladeLvl / 2);
+    for (const ar of this.archers) {
+      if (ar.shootT > 0) ar.shootT -= dt;
+      if (ar.cd > 0) ar.cd -= dt;
+      if (ar.cd > 0) continue;
+
+      let target: Enemy | null = null;
+      let bestD = 260;
+      for (const e of this.enemies) {
+        if (e.spawnT > 0.2) continue;
+        const d = dist(ar.x, ar.y, e.x, e.y);
+        if (d < bestD) {
+          bestD = d;
+          target = e;
+        }
+      }
+      if (target) {
+        const ang = Math.atan2(target.y - ar.y, target.x - ar.x);
+        const speed = 210;
+        this.arrows.push({
+          x: ar.x,
+          y: ar.y - 6,
+          vx: Math.cos(ang) * speed,
+          vy: Math.sin(ang) * speed,
+          dmg,
+          life: 1.4,
+          fromEnemy: false,
+        });
+        ar.cd = 1.35 * buffCd;
+        ar.shootT = 0.22;
+        this.sfx.arrow();
+      }
+    }
+  }
+
+  private updateArrows(dt: number) {
+    const p = this.player;
+    for (const arrow of this.arrows) {
+      arrow.life -= dt;
+      arrow.x += arrow.vx * dt;
+      arrow.y += arrow.vy * dt;
+      if (arrow.x < 0 || arrow.x > W || arrow.y < 0 || arrow.y > H) {
+        arrow.life = 0;
+        continue;
+      }
+
+      if (arrow.fromEnemy) {
+        // hit player
+        if (dist(arrow.x, arrow.y, p.x, p.y - 8) < PLAYER.R + 4) {
+          this.damagePlayerAt(arrow.dmg, arrow.x - arrow.vx * 0.05, arrow.y - arrow.vy * 0.05);
+          this.burst(arrow.x, arrow.y, ["#ff5a4a", "#ff8a2a"], 4, 55, 2);
+          arrow.life = 0;
+          continue;
+        }
+        // hit living ally
+        let hitAlly = false;
+        for (const a of this.allies) {
+          if (a.respawnT > 0) continue;
+          if (dist(arrow.x, arrow.y, a.x, a.y - 8) < PLAYER.R + 3) {
+            this.damageAllyAt(a, arrow.dmg, arrow.x - arrow.vx * 0.05, arrow.y - arrow.vy * 0.05);
+            this.burst(arrow.x, arrow.y, ["#ff5a4a", "#9fd3ff"], 4, 50, 2);
+            arrow.life = 0;
+            hitAlly = true;
+            break;
+          }
+        }
+        if (hitAlly) continue;
+        // hit keep wall
+        if (arrow.x >= FORT.x && arrow.x <= FORT.x + FORT.w && arrow.y >= FORT.y && arrow.y <= FORT.y + FORT.h) {
+          this.damageFort(arrow.dmg);
+          this.burst(arrow.x, arrow.y, ["#ff8a2a", "#7d7d95"], 4, 45, 2);
+          arrow.life = 0;
+        }
+      } else {
+        for (const e of [...this.enemies]) {
+          if (e.spawnT > 0.25) continue;
+          if (dist(arrow.x, arrow.y, e.x, e.y - 6) < e.r + 5) {
+            const ang = Math.atan2(arrow.vy, arrow.vx);
+            this.damageEnemy(e, arrow.dmg, ang);
+            arrow.life = 0;
+            break;
+          }
+        }
+      }
+    }
+    this.arrows = this.arrows.filter((a) => a.life > 0);
   }
 
   private updateEnemies(dt: number) {
@@ -835,35 +1509,159 @@ export class Engine {
       if (e.hitT > 0) e.hitT -= dt;
       if (e.atkT > 0) e.atkT -= dt;
       if (e.attackCd > 0) e.attackCd -= dt;
+      if (e.rangedCd > 0) e.rangedCd -= dt;
       e.walkT += dt;
       e.wobble += dt;
 
       if (e.spawnT > 0) continue; // fading in — no actions
 
-      // target selection
-      let targetFort = true;
-      if (e.type === "skeleton" && dist(e.x, e.y, p.x, p.y) < 130) targetFort = false;
+      // ranged enemy archer behavior
+      if (e.type === "archer") {
+        let tx = this.nearestFortPoint(e.x, e.y).x;
+        let ty = this.nearestFortPoint(e.x, e.y).y;
+        let bestD = dist(e.x, e.y, tx, ty);
 
-      const tx = targetFort ? this.nearestFortPoint(e.x, e.y).x : p.x;
-      const ty = targetFort ? this.nearestFortPoint(e.x, e.y).y : p.y;
+        const dp = dist(e.x, e.y, p.x, p.y);
+        if (dp < 155 && dp < bestD + 25) {
+          tx = p.x;
+          ty = p.y;
+          bestD = dp;
+        }
+        for (const a of this.allies) {
+          if (a.respawnT > 0) continue;
+          const da = dist(e.x, e.y, a.x, a.y);
+          if (da < 145 && da < bestD) {
+            tx = a.x;
+            ty = a.y;
+            bestD = da;
+          }
+        }
+
+        if (bestD <= e.attackRange) {
+          if (e.attackCd <= 0) {
+            const ang = Math.atan2(ty - e.y, tx - e.x);
+            const speed = 135;
+            const spread = this.level >= 4 ? [-0.14, 0.14] : [0];
+            for (const off of spread) {
+              this.arrows.push({
+                x: e.x,
+                y: e.y - 8,
+                vx: Math.cos(ang + off) * speed,
+                vy: Math.sin(ang + off) * speed,
+                dmg: e.attackDmg,
+                life: 2.0,
+                fromEnemy: true,
+              });
+            }
+            e.attackCd = enemyStats(e.type, this.level).attackCd;
+            e.atkT = 0.25;
+            this.sfx.arrow();
+          }
+        } else {
+          const ang = Math.atan2(ty - e.y, tx - e.x);
+          const wob = Math.sin(e.wobble * 3.0) * 0.3;
+          e.x += Math.cos(ang + wob * 0.4) * e.speed * dt;
+          e.y += Math.sin(ang + wob * 0.4) * e.speed * dt;
+        }
+        continue;
+      }
+
+      // target selection (skeletons chase player; any foe engages very close ally)
+      let targetKind: "fort" | "player" | "ally" = "fort";
+      let targetAlly: Ally | null = null;
+      if (e.type === "skeleton" && dist(e.x, e.y, p.x, p.y) < 130) targetKind = "player";
+
+      let closestAllyD = 42;
+      for (const a of this.allies) {
+        if (a.respawnT > 0) continue;
+        const da = dist(e.x, e.y, a.x, a.y);
+        if (da < closestAllyD) {
+          closestAllyD = da;
+          targetAlly = a;
+          targetKind = "ally";
+        }
+      }
+
+      const tx =
+        targetKind === "ally" && targetAlly
+          ? targetAlly.x
+          : targetKind === "player"
+          ? p.x
+          : this.nearestFortPoint(e.x, e.y).x;
+      const ty =
+        targetKind === "ally" && targetAlly
+          ? targetAlly.y
+          : targetKind === "player"
+          ? p.y
+          : this.nearestFortPoint(e.x, e.y).y;
       const d = dist(e.x, e.y, tx, ty);
-      const range = e.attackRange + e.r + (targetFort ? 0 : PLAYER.R);
+      const range = e.attackRange + e.r + (targetKind === "fort" ? 0 : PLAYER.R);
+
+      // melee enemies also throw/shoot arrows while advancing at range
+      if (d > range && e.rangedCd <= 0) {
+        if (e.type === "skeleton" && d > 58 && d < 165) {
+          const ang = Math.atan2(ty - e.y, tx - e.x);
+          this.arrows.push({
+            x: e.x,
+            y: e.y - 8,
+            vx: Math.cos(ang) * 125,
+            vy: Math.sin(ang) * 125,
+            dmg: Math.max(5, Math.round(e.attackDmg * 0.6)),
+            life: 1.8,
+            fromEnemy: true,
+          });
+          e.rangedCd = 2.6 + Math.random() * 0.9;
+          e.atkT = 0.22;
+          this.sfx.arrow();
+        } else if (e.type === "orc" && d > 55 && d < 155) {
+          const ang = Math.atan2(ty - e.y, tx - e.x);
+          this.arrows.push({
+            x: e.x,
+            y: e.y - 8,
+            vx: Math.cos(ang) * 140,
+            vy: Math.sin(ang) * 140,
+            dmg: Math.max(7, Math.round(e.attackDmg * 0.7)),
+            life: 1.9,
+            fromEnemy: true,
+          });
+          e.rangedCd = 3.0 + Math.random() * 0.9;
+          e.atkT = 0.24;
+          this.sfx.arrow();
+        } else if (e.type === "ogre" && d > 48 && d < 190) {
+          const ang = Math.atan2(ty - e.y, tx - e.x);
+          for (const off of [-0.22, 0, 0.22]) {
+            this.arrows.push({
+              x: e.x,
+              y: e.y - 12,
+              vx: Math.cos(ang + off) * 130,
+              vy: Math.sin(ang + off) * 130,
+              dmg: Math.max(10, Math.round(e.attackDmg * 0.5)),
+              life: 2.1,
+              fromEnemy: true,
+            });
+          }
+          e.rangedCd = 2.7 + Math.random() * 0.6;
+          e.atkT = 0.28;
+          this.sfx.arrow();
+        }
+      }
 
       if (d <= range) {
         // attack
         if (e.attackCd <= 0) {
           e.attackCd = enemyStats(e.type, this.level).attackCd;
           e.atkT = 0.3;
-          if (targetFort) this.damageFort(e.attackDmg);
-          else this.damagePlayer(e.attackDmg, e);
+          if (targetKind === "ally" && targetAlly) this.damageAlly(targetAlly, e.attackDmg, e);
+          else if (targetKind === "player") this.damagePlayer(e.attackDmg, e);
+          else this.damageFort(e.attackDmg);
         }
       } else {
         // move toward target with wobble
         const ang = Math.atan2(ty - e.y, tx - e.x);
         const wob = Math.sin(e.wobble * 3.5) * 0.4;
         const sp = e.speed;
-        e.x += (Math.cos(ang + wob * 0.5) * sp) * dt;
-        e.y += (Math.sin(ang + wob * 0.5) * sp) * dt;
+        e.x += Math.cos(ang + wob * 0.5) * sp * dt;
+        e.y += Math.sin(ang + wob * 0.5) * sp * dt;
       }
     }
 
@@ -894,11 +1692,12 @@ export class Engine {
 
   private updateHearts(dt: number) {
     const p = this.player;
+    const maxHp = this.playerMaxHp();
     for (const h of this.hearts) {
       h.t += dt;
       h.life -= dt;
       if (dist(h.x, h.y, p.x, p.y) < 16) {
-        p.hp = Math.min(PLAYER.HP, p.hp + 20);
+        p.hp = Math.min(maxHp, p.hp + 20);
         this.sfx.heart();
         this.addText(p.x, p.y - 24, "+20 HP", "#6ee07a", 8);
         h.life = 0;
@@ -914,7 +1713,7 @@ export class Engine {
     this.raf = requestAnimationFrame(this.loop);
     const dt = Math.min(0.033, Math.max(0.001, (t - this.last) / 1000));
     this.last = t;
-    if (!this.paused) this.update(dt);
+    if (!this.paused && !this.inventoryOpen) this.update(dt);
     this.render();
     this.pushHud();
   };
@@ -923,15 +1722,27 @@ export class Engine {
     const h: HudState = {
       phase: this.phase,
       paused: this.paused,
+      inventoryOpen: this.inventoryOpen,
       score: this.score,
       best: this.best,
+      gold: this.gold,
       mult: this.mult,
       level: this.level,
       remaining: this.spawnQueue.length + this.enemies.length,
       fortHp: this.fortHp,
       fortMax: this.fortMax,
       playerHp: this.player.hp,
-      playerMax: PLAYER.HP,
+      playerMax: this.playerMaxHp(),
+      army: this.soldiers,
+      maxArmy: MAX_SOLDIERS,
+      archers: this.archerCount,
+      blade: this.bladeLvl,
+      armor: this.armorLvl,
+      potions: this.potions,
+      repairs: this.repairs,
+      banners: this.banners,
+      bannerActiveT: Math.ceil(this.bannerActiveT),
+      canAffordAny: this.canAffordAnyUpgrade(),
       muted: this.sfx.muted,
       banner: this.banner,
       bannerSub: this.bannerSub,
@@ -956,6 +1767,7 @@ export class Engine {
     ctx.drawImage(this.ground, 0, 0);
     this.drawTorches(ctx);
     this.drawFort(ctx);
+    this.drawArchers(ctx);
 
     // hearts
     for (const h of this.hearts) {
@@ -971,6 +1783,13 @@ export class Engine {
     const p = this.player;
     const ents: { y: number; draw: () => void }[] = [];
     for (const e of this.enemies) ents.push({ y: e.y, draw: () => this.drawEnemy(ctx, e) });
+    for (const a of this.allies) {
+      if (a.respawnT > 0) continue;
+      ents.push({
+        y: a.y,
+        draw: () => this.drawAlly(ctx, a),
+      });
+    }
     if (this.phase !== "menu") {
       ents.push({
         y: p.y,
@@ -979,6 +1798,36 @@ export class Engine {
     }
     ents.sort((a, b) => a.y - b.y);
     for (const ent of ents) ent.draw();
+
+    // arrows
+    for (const ar of this.arrows) {
+      const ang = Math.atan2(ar.vy, ar.vx);
+      ctx.save();
+      ctx.translate(ar.x, ar.y);
+      ctx.rotate(ang);
+      ctx.fillStyle = PAL.outline;
+      ctx.fillRect(-7, -2, 14, 4);
+      if (ar.fromEnemy) {
+        ctx.fillStyle = "#8e2222";
+        ctx.fillRect(-6, -1, 10, 2);
+        ctx.fillStyle = "#ff8a2a";
+        ctx.fillRect(3, -1, 4, 2);
+      } else {
+        ctx.fillStyle = "#c89b54";
+        ctx.fillRect(-6, -1, 10, 2);
+        ctx.fillStyle = "#eef2fb";
+        ctx.fillRect(4, -1, 3, 2);
+      }
+      ctx.restore();
+    }
+
+    // coin pops
+    for (const c of this.coins) {
+      ctx.globalAlpha = clamp(c.life / c.max, 0, 1);
+      const sp = this.sprites.coin;
+      ctx.drawImage(sp, c.x - sp.width, c.y - sp.height, sp.width * 2, sp.height * 2);
+    }
+    ctx.globalAlpha = 1;
 
     // particles
     for (const pt of this.particles) {
@@ -1120,6 +1969,16 @@ export class Engine {
     ctx.ellipse(p.x, p.y + 4, 10, 4, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    // war cry golden aura
+    if (this.bannerActiveT > 0) {
+      const pulse = 1 + Math.sin(this.ambientT * 10) * 0.12;
+      ctx.strokeStyle = "rgba(255,210,58,0.75)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + 3, 14 * pulse, 6 * pulse, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
     if (!blink) {
       const scale = 3.0;
       const w = sprite.width * scale;
@@ -1134,12 +1993,14 @@ export class Engine {
       const swordSide = p.swingAlt ? 1 : -1;
       const sweep = 1.35;
       const ang = p.facing + swordSide * (-sweep + progress * sweep * 2);
+      const bladeLen = 34 + (this.bladeLvl - 1) * 3;
+      const bladeColor = this.bladeLvl >= 4 ? "#ffd23a" : this.bladeLvl >= 2 ? "#9fd3ff" : PAL.silver1;
 
       // arc trail (pixel squares)
       for (let i = 0; i < 5; i++) {
         const t = clamp(progress - i * 0.14, 0, 1);
         const a = p.facing + swordSide * (-sweep + t * sweep * 2);
-        const r = 30;
+        const r = bladeLen - 4;
         const alpha = 0.55 * (1 - i * 0.18);
         ctx.fillStyle = `rgba(238,242,251,${alpha})`;
         ctx.fillRect(p.x + Math.cos(a) * r - 2, p.y - 12 + Math.sin(a) * r - 2, 4, 4);
@@ -1148,8 +2009,8 @@ export class Engine {
       // blade
       const x1 = p.x + Math.cos(ang) * 8;
       const y1 = p.y - 12 + Math.sin(ang) * 8;
-      const x2 = p.x + Math.cos(ang) * 34;
-      const y2 = p.y - 12 + Math.sin(ang) * 34;
+      const x2 = p.x + Math.cos(ang) * bladeLen;
+      const y2 = p.y - 12 + Math.sin(ang) * bladeLen;
       ctx.lineWidth = 5;
       ctx.strokeStyle = PAL.outline;
       ctx.beginPath();
@@ -1157,7 +2018,7 @@ export class Engine {
       ctx.lineTo(x2, y2);
       ctx.stroke();
       ctx.lineWidth = 2.5;
-      ctx.strokeStyle = PAL.silver1;
+      ctx.strokeStyle = bladeColor;
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
@@ -1165,6 +2026,79 @@ export class Engine {
       // guard
       ctx.fillStyle = PAL.gold;
       ctx.fillRect(x1 - 2, y1 - 2, 4, 4);
+    }
+  }
+
+  private drawAlly(ctx: CanvasRenderingContext2D, a: Ally) {
+    const frame = Math.floor(a.walkT * 3) % 2 === 0;
+    const sprite = frame ? this.sprites.allyA : this.sprites.allyB;
+    const white = frame ? this.sprites.allyAWhite : this.sprites.allyBWhite;
+    const scale = 2.6;
+    const w = sprite.width * scale;
+    const hh = sprite.height * scale;
+    const bob = Math.abs(Math.sin(a.walkT * 3)) > 0.1 ? Math.sin(a.walkT * 6) * 1.1 : 0;
+
+    // shadow
+    ctx.fillStyle = "rgba(0,0,0,0.32)";
+    ctx.beginPath();
+    ctx.ellipse(a.x, a.y + 4, 9, 3.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // war cry aura
+    if (this.bannerActiveT > 0) {
+      ctx.strokeStyle = "rgba(159,211,255,0.75)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(a.x, a.y + 3, 12, 5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.drawImage(a.hurtT > 0 ? white : sprite, a.x - w / 2, a.y - hh + 4 + bob, w, hh);
+
+    // sword swing
+    if (a.swingT > 0) {
+      const progress = 1 - a.swingT / PLAYER.SWING_DUR;
+      const swordSide = a.swingAlt ? 1 : -1;
+      const sweep = 1.25;
+      const ang = a.facing + swordSide * (-sweep + progress * sweep * 2);
+      const bladeLen = 28 + (this.bladeLvl - 1) * 2.5;
+      const x1 = a.x + Math.cos(ang) * 7;
+      const y1 = a.y - 10 + Math.sin(ang) * 7;
+      const x2 = a.x + Math.cos(ang) * bladeLen;
+      const y2 = a.y - 10 + Math.sin(ang) * bladeLen;
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = PAL.outline;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = this.bladeLvl >= 4 ? "#ffd23a" : "#9fd3ff";
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
+
+    // mini hp bar when wounded
+    if (a.hp < a.maxHp) {
+      const bw = 20;
+      const bx = a.x - bw / 2;
+      const by = a.y - hh - 3;
+      ctx.fillStyle = "#151021";
+      ctx.fillRect(bx, by, bw, 3);
+      ctx.fillStyle = "#3b82d6";
+      ctx.fillRect(bx + 1, by + 1, (bw - 2) * clamp(a.hp / a.maxHp, 0, 1), 1);
+    }
+  }
+
+  private drawArchers(ctx: CanvasRenderingContext2D) {
+    for (const ar of this.archers) {
+      const sp = ar.shootT > 0 ? this.sprites.archerB : this.sprites.archerA;
+      const scale = 2;
+      const w = sp.width * scale;
+      const h = sp.height * scale;
+      ctx.drawImage(sp, ar.x - w / 2, ar.y - h / 2, w, h);
     }
   }
 
@@ -1182,6 +2116,10 @@ export class Engine {
       case "skeleton":
         sprite = frame ? sprites.skeletonA : sprites.skeletonB;
         white = sprites.skeletonWhite;
+        break;
+      case "archer":
+        sprite = e.atkT > 0 || frame ? sprites.enemyArcherB : sprites.enemyArcherA;
+        white = sprites.enemyArcherWhite;
         break;
       case "orc":
         sprite = frame ? sprites.orcA : sprites.orcB;

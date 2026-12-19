@@ -1,0 +1,8 @@
+{
+  "name": "Stronghold Crusader",
+  "description": "Retro pixel-art medieval arena defense game. Defend the keep against escalating waves of goblins, skeletons, orcs, and ogre bosses.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

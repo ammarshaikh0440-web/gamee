@@ -88,4 +88,30 @@ export class Sfx {
   uiClick() {
     this.tone(660, 0.05, "square", 0.04);
   }
+  coin() {
+    this.tone(988, 0.05, "square", 0.025);
+    this.tone(1319, 0.09, "square", 0.025, undefined, 0.045);
+  }
+  buy() {
+    this.tone(523, 0.06, "square", 0.045);
+    this.tone(659, 0.06, "square", 0.045, undefined, 0.055);
+    this.tone(1047, 0.14, "square", 0.045, undefined, 0.11);
+  }
+  rally() {
+    this.tone(262, 0.12, "sawtooth", 0.05);
+    this.tone(330, 0.12, "sawtooth", 0.05, undefined, 0.09);
+    this.tone(392, 0.24, "sawtooth", 0.06, undefined, 0.18);
+  }
+  arrow() {
+    this.noise(0.06, 0.035, 0, 2800);
+    this.tone(680, 0.07, "triangle", 0.025, 240);
+  }
+  potion() {
+    this.tone(440, 0.08, "sine", 0.055);
+    this.tone(587, 0.09, "sine", 0.055, undefined, 0.07);
+    this.tone(880, 0.15, "sine", 0.055, undefined, 0.14);
+  }
+  deny() {
+    this.tone(160, 0.1, "square", 0.04, 120);
+  }
 }
