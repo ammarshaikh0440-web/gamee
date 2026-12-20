@@ -24,6 +24,8 @@ import {
   Flag,
   ChevronLeft,
   ChevronRight,
+  MapPin,
+  CornerDownLeft,
 } from "lucide-react";
 import { Engine, MAX_CAMPAIGN_LEVEL, MAX_SOLDIERS, type HudState, type ItemKey, type UpgradeKey } from "../game/engine";
 import ApkModal, { type BeforeInstallPromptEvent } from "./ApkModal";
@@ -41,6 +43,14 @@ const initialHud: HudState = {
   remaining: 0,
   fortHp: 100,
   fortMax: 100,
+  castleLevel: 1,
+  carriedWood: 0,
+  carriedStone: 0,
+  carriedIron: 0,
+  vaultWood: 0,
+  vaultStone: 0,
+  vaultIron: 0,
+  zoneName: "CASTLE",
   playerHp: 100,
   playerMax: 100,
   army: 1,
@@ -246,6 +256,7 @@ export default function Game() {
 
   const fortPct = Math.max(0, (hud.fortHp / hud.fortMax) * 100);
   const hpPct = Math.max(0, (hud.playerHp / hud.playerMax) * 100);
+  const carriedTotal = hud.carriedWood + hud.carriedStone + hud.carriedIron;
 
   return (
     <div className="flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#0b0912] p-2 sm:p-4">
@@ -301,7 +312,9 @@ export default function Game() {
               <div className="panel flex min-w-0 flex-1 flex-col items-center px-3 py-1.5 sm:max-w-[300px]">
                 <div className="flex items-center gap-1.5">
                   <Castle className="h-3 w-3 text-[#d23c3c]" strokeWidth={2.5} />
-                  <span className="font-pixel text-[7px] tracking-wider text-[#d7c9f2] sm:text-[9px]">KEEP</span>
+                  <span className="font-pixel text-[7px] tracking-wider text-[#d7c9f2] sm:text-[9px]">
+                    KEEP LV{hud.castleLevel}
+                  </span>
                   <span className="font-pixel text-[8px] text-[#ff8a7a] sm:text-[10px]">{Math.ceil(hud.fortHp)}</span>
                 </div>
                 <div className="mt-1 h-3 w-full border-2 border-[#151021] bg-[#241d33] p-[2px]">
@@ -313,6 +326,19 @@ export default function Game() {
                     }}
                   />
                 </div>
+                {hud.phase === "playing" && (
+                  <div className="mt-1 flex items-center gap-2 font-pixel text-[6px] sm:text-[7px]">
+                    <span className="flex items-center gap-1 text-[#c9b8e8]">
+                      <MapPin className="h-2.5 w-2.5 text-[#6ee07a]" />
+                      {hud.zoneName}
+                    </span>
+                    <span className="flex items-center gap-1 text-[#9d8fc4]">
+                      <span className="text-[#d9a066]">{hud.vaultWood}W</span>
+                      <span className="text-[#c9cddb]">{hud.vaultStone}S</span>
+                      <span className="text-[#9fd3ff]">{hud.vaultIron}I</span>
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* level + foes + buttons */}
@@ -404,18 +430,40 @@ export default function Game() {
                     </button>
                   </div>
                 )}
+
+                {hud.phase === "playing" && (carriedTotal > 0 || hud.zoneName !== "CASTLE") && (
+                  <button
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      engine()?.returnToCastle();
+                    }}
+                    className={`pointer-events-auto panel flex cursor-pointer items-center gap-1.5 px-2 py-1 font-pixel text-[6px] hover:brightness-115 sm:text-[7px] ${
+                      carriedTotal > 0 ? "text-[#ffd23a]" : "text-[#9fd3ff]"
+                    }`}
+                    title="Return to Castle & deposit carried loot (C)"
+                  >
+                    <CornerDownLeft className="h-3 w-3" />
+                    {carriedTotal > 0 ? (
+                      <span>
+                        PACK {hud.carriedWood}W {hud.carriedStone}S {hud.carriedIron}I · [C]
+                      </span>
+                    ) : (
+                      <span>KEEP [C]</span>
+                    )}
+                  </button>
+                )}
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="mb-14 flex items-center gap-1.5 sm:mb-[110px]">
                 {hud.bannerActiveT > 0 && hud.phase === "playing" && (
-                  <div className="panel mb-1 animate-pulse px-2.5 py-1.5">
+                  <div className="panel animate-pulse px-2.5 py-1.5">
                     <span className="font-pixel text-[8px] text-[#ffd23a] sm:text-[9px]">
                       RAGE {hud.bannerActiveT}S
                     </span>
                   </div>
                 )}
                 {hud.mult > 1 && !touchMode && (
-                  <div className="panel mb-1 animate-pulse px-3 py-1.5">
+                  <div className="panel animate-pulse px-3 py-1.5">
                     <span className="font-pixel text-[10px] text-[#ffd23a] sm:text-xs" style={{ textShadow: "2px 2px 0 #000" }}>
                       COMBO x{hud.mult}
                     </span>
@@ -600,6 +648,8 @@ export default function Game() {
             onBuyUpgrade={buyUpgrade}
             onBuyItem={buyItem}
             onUseItem={(k) => useItem(k)}
+            onUpgradeCastle={() => engine()?.upgradeCastle()}
+            onReturnCastle={() => engine()?.returnToCastle()}
           />
 
           {/* ── game over overlay ── */}
@@ -642,6 +692,7 @@ export default function Game() {
             <>
               <span>WASD — MOVE</span>
               <span>SPACE — ATTACK</span>
+              <span>C — CASTLE</span>
               <span>I — INVENTORY</span>
               <span>P — PAUSE</span>
               <span>M — MUTE</span>

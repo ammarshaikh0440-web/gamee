@@ -7,10 +7,12 @@ export type Phase = "menu" | "playing" | "gameover";
 export type EnemyType = "goblin" | "skeleton" | "orc" | "ogre" | "archer";
 export type UpgradeKey = "soldier" | "archer" | "blade" | "armor";
 export type ItemKey = "potion" | "repair" | "banner";
+export type ResourceKind = "wood" | "stone" | "iron";
 
 export const MAX_SOLDIERS = 6; // player + 5 allied footmen
 export const MAX_ARCHERS = 3;
 export const MAX_GEAR = 5;
+export const MAX_CASTLE = 5;
 
 export const UPGRADE_COSTS: Record<UpgradeKey, number[]> = {
   soldier: [70, 120, 190, 280, 400], // buys soldier #2..#6
@@ -18,6 +20,20 @@ export const UPGRADE_COSTS: Record<UpgradeKey, number[]> = {
   blade: [60, 110, 180, 270], // upgrades LV 1..5
   armor: [50, 95, 160, 240], // upgrades LV 1..5
 };
+
+export interface CastleUpgradeCost {
+  wood: number;
+  stone: number;
+  iron: number;
+  gold: number;
+}
+
+export const CASTLE_COSTS: CastleUpgradeCost[] = [
+  { wood: 5, stone: 4, iron: 1, gold: 70 }, // Lv 1 -> 2
+  { wood: 8, stone: 7, iron: 3, gold: 130 }, // Lv 2 -> 3
+  { wood: 12, stone: 10, iron: 6, gold: 200 }, // Lv 3 -> 4
+  { wood: 16, stone: 14, iron: 9, gold: 300 }, // Lv 4 -> 5
+];
 
 export const ITEM_COSTS: Record<ItemKey, number> = {
   potion: 40,
@@ -37,6 +53,7 @@ export interface HudState {
   remaining: number;
   fortHp: number;
   fortMax: number;
+  castleLevel: number;
   playerHp: number;
   playerMax: number;
   army: number;
@@ -47,6 +64,13 @@ export interface HudState {
   potions: number;
   repairs: number;
   banners: number;
+  carriedWood: number;
+  carriedStone: number;
+  carriedIron: number;
+  vaultWood: number;
+  vaultStone: number;
+  vaultIron: number;
+  zoneName: string;
   bannerActiveT: number;
   canAffordAny: boolean;
   muted: boolean;
@@ -74,6 +98,9 @@ interface Enemy {
   hitT: number;
   walkT: number;
   wobble: number;
+  isFrontier?: boolean;
+  guardX?: number;
+  guardY?: number;
 }
 
 interface Particle {
@@ -151,16 +178,43 @@ interface CoinFx {
   max: number;
 }
 
+interface ResourceNode {
+  id: number;
+  kind: ResourceKind;
+  x: number;
+  y: number;
+  amount: number;
+  bobT: number;
+  collected: boolean;
+  respawnT: number;
+}
+
+interface Chest {
+  id: number;
+  x: number;
+  y: number;
+  opened: boolean;
+  gold: number;
+  wood: number;
+  stone: number;
+  iron: number;
+  hasPotion: boolean;
+  bobT: number;
+}
+
 // ─── Constants ───────────────────────────────────────────────
 
 const W = 480;
 const H = 270;
-const WALL = 14;
-const FORT = { x: W / 2 - 78, y: H - WALL - 58, w: 156, h: 58 };
-const FORT_CENTER = { x: W / 2, y: FORT.y + FORT.h / 2 };
+const WW = 1440; // 3x viewport width (explorable open world)
+const WH = 810; // 3x viewport height
+const WALL = 18;
+const FORT = { x: WW / 2 - 78, y: WH / 2 + 14, w: 156, h: 58 };
+const FORT_CENTER = { x: WW / 2, y: FORT.y + FORT.h / 2 };
+const DEPOSIT_SPOT = { x: WW / 2, y: FORT.y - 18, r: 44 };
 
 const PLAYER = {
-  SPEED: 86,
+  SPEED: 92,
   DMG: 2,
   RANGE: 38,
   ARC: 1.15, // radians of half-arc
@@ -172,18 +226,23 @@ const PLAYER = {
 };
 
 const GATES = [
-  { x: WALL + 6, y: 104 },
-  { x: W - WALL - 6, y: 104 },
-  { x: W / 2, y: WALL + 4 },
+  { x: WW / 2, y: 245 },
+  { x: 430, y: 405 },
+  { x: 1010, y: 405 },
+  { x: WW / 2, y: 585 },
 ];
 
 const TORCHES = [
-  { x: 28, y: 84 },
-  { x: 28, y: 126 },
-  { x: W - 28, y: 84 },
-  { x: W - 28, y: 126 },
-  { x: W / 2 - 34, y: 30 },
-  { x: W / 2 + 34, y: 30 },
+  { x: FORT.x - 16, y: FORT.y - 8 },
+  { x: FORT.x + FORT.w + 16, y: FORT.y - 8 },
+  { x: WW / 2 - 36, y: 270 },
+  { x: WW / 2 + 36, y: 270 },
+  { x: 480, y: 376 },
+  { x: 480, y: 434 },
+  { x: 960, y: 376 },
+  { x: 960, y: 434 },
+  { x: WW / 2 - 36, y: 540 },
+  { x: WW / 2 + 36, y: 540 },
 ];
 
 // ─── Helpers ──────────────────────────────────────────────────
@@ -219,17 +278,68 @@ function shuffle<T>(arr: T[]): T[] {
 }
 
 function enemyStats(type: EnemyType, level: number) {
+  const n = Math.max(0, level - 1);
   switch (type) {
     case "goblin":
-      return { hp: 5 + level, speed: 35 + level * 2.6, r: 9, attackRange: 10, attackDmg: 7, attackCd: 0.95, score: 12, gold: 10, scale: 2 };
+      return {
+        hp: Math.round(2 + n * 0.9),
+        speed: 26 + n * 2.2,
+        r: 9,
+        attackRange: 10,
+        attackDmg: 2 + Math.floor(n * 0.6),
+        attackCd: Math.max(0.8, 1.35 - n * 0.04),
+        score: 12,
+        gold: 10,
+        scale: 2,
+      };
     case "skeleton":
-      return { hp: 9 + Math.floor(level * 1.5), speed: 50 + level * 2.8, r: 9, attackRange: 14, attackDmg: 14, attackCd: 0.9, score: 18, gold: 14, scale: 2 };
+      return {
+        hp: Math.round(3 + n * 1.4),
+        speed: 34 + n * 2.4,
+        r: 9,
+        attackRange: 14,
+        attackDmg: 4 + Math.floor(n * 0.9),
+        attackCd: Math.max(0.75, 1.35 - n * 0.04),
+        score: 18,
+        gold: 14,
+        scale: 2,
+      };
     case "archer":
-      return { hp: 7 + level, speed: 30 + level * 1.6, r: 9, attackRange: 135, attackDmg: 9 + Math.floor(level / 3), attackCd: 1.85, score: 22, gold: 18, scale: 2 };
+      return {
+        hp: Math.round(3 + n * 1.0),
+        speed: 22 + n * 1.5,
+        r: 9,
+        attackRange: 135,
+        attackDmg: 3 + Math.floor(n * 0.55),
+        attackCd: Math.max(1.5, 2.7 - n * 0.09),
+        score: 22,
+        gold: 18,
+        scale: 2,
+      };
     case "orc":
-      return { hp: 15 + level * 2, speed: 28 + level * 1.8, r: 11, attackRange: 14, attackDmg: 15, attackCd: 1.2, score: 30, gold: 24, scale: 2 };
+      return {
+        hp: Math.round(6 + n * 2.1),
+        speed: 21 + n * 1.5,
+        r: 11,
+        attackRange: 14,
+        attackDmg: 6 + Math.floor(n * 0.85),
+        attackCd: Math.max(1.0, 1.65 - n * 0.04),
+        score: 30,
+        gold: 24,
+        scale: 2,
+      };
     case "ogre":
-      return { hp: 55 + 18 * Math.floor(level / 5), speed: 20, r: 19, attackRange: 22, attackDmg: 32, attackCd: 1.65, score: 180, gold: 120, scale: 3 };
+      return {
+        hp: 34 + Math.max(0, level - 5) * 6 + 10 * Math.floor(level / 5),
+        speed: 16 + Math.min(8, Math.floor(n / 3)),
+        r: 19,
+        attackRange: 22,
+        attackDmg: 16 + Math.floor(level * 0.8),
+        attackCd: Math.max(1.3, 2.0 - n * 0.03),
+        score: 180,
+        gold: 120,
+        scale: 3,
+      };
   }
 }
 
@@ -259,24 +369,35 @@ function levelSubtitle(level: number) {
 
 function buildLevel(level: number): EnemyType[] {
   const list: EnemyType[] = [];
-  let goblins = 6 + level * 3;
-  let skeletons = level >= 2 ? 3 + level * 2 : 1;
-  let enemyArchers = 2 + Math.ceil(level * 1.0);
-  let orcs = level >= 2 ? Math.max(1, (level - 1) * 2) : 0;
+  if (level === 1) {
+    // Easy introductory wave: a handful of goblins and 1 archer
+    for (let i = 0; i < 6; i++) list.push("goblin");
+    list.push("archer");
+    return list;
+  }
+
+  const n = level - 1;
+  let goblins = 5 + n * 2;
+  let skeletons = 1 + Math.floor(n * 1.5);
+  let enemyArchers = 1 + Math.ceil(n * 0.85);
+  let orcs = level >= 3 ? Math.max(1, (level - 2) * 2) : 0;
   let ogres = 0;
 
-  if (level === 2) enemyArchers += 3;
-  else if (level === 4) skeletons += 5;
+  if (level === 2) {
+    goblins = 6;
+    skeletons = 2;
+    enemyArchers = 2;
+  } else if (level === 4) skeletons += 3;
   else if (level === 5) ogres = 1;
-  else if (level === 6) enemyArchers += 5;
-  else if (level === 7) orcs += 4;
-  else if (level === 8) enemyArchers += 6;
+  else if (level === 6) enemyArchers += 4;
+  else if (level === 7) orcs += 3;
+  else if (level === 8) enemyArchers += 5;
   else if (level === 10) ogres = 2;
-  else if (level === 12) enemyArchers += 8;
-  else if (level === 13) skeletons += 10;
+  else if (level === 12) enemyArchers += 6;
+  else if (level === 13) skeletons += 8;
   else if (level === 14) {
     ogres = 1;
-    orcs += 6;
+    orcs += 5;
   } else if (level === 15) ogres = 3;
   else if (level > 15 && level % 5 === 0) ogres = 2 + Math.floor((level - 15) / 5);
 
@@ -302,7 +423,7 @@ function buildLevel(level: number): EnemyType[] {
 }
 
 function spawnInterval(level: number) {
-  return Math.max(0.28, 1.2 - level * 0.08);
+  return Math.max(0.38, 2.0 - (level - 1) * 0.12);
 }
 
 // ─── Engine ───────────────────────────────────────────────────
@@ -353,10 +474,23 @@ export class Engine {
   archerCount = 0;
   bladeLvl = 1;
   armorLvl = 1;
+  castleLevel = 1;
   potions = 1;
   repairs = 0;
   banners = 0;
   bannerActiveT = 0;
+
+  // open-world resources
+  carriedWood = 0;
+  carriedStone = 0;
+  carriedIron = 0;
+  vaultWood = 0;
+  vaultStone = 0;
+  vaultIron = 0;
+
+  // camera
+  private camX = WW / 2 - W / 2;
+  private camY = FORT.y - H / 2;
 
   // banner
   banner: string | null = null;
@@ -365,8 +499,8 @@ export class Engine {
 
   // player
   private player = {
-    x: W / 2,
-    y: FORT.y - 34,
+    x: WW / 2,
+    y: FORT.y - 38,
     facing: -Math.PI / 2,
     hp: PLAYER.HP,
     walkT: 0,
@@ -385,6 +519,8 @@ export class Engine {
   private arrows: Arrow[] = [];
   private coins: CoinFx[] = [];
   private enemies: Enemy[] = [];
+  private resources: ResourceNode[] = [];
+  private chests: Chest[] = [];
   private particles: Particle[] = [];
   private texts: FloatText[] = [];
   private hearts: HeartDrop[] = [];
@@ -394,7 +530,10 @@ export class Engine {
   private levelClearT = 0;
   private enemyId = 0;
   private allyId = 0;
+  private nodeId = 0;
+  private chestId = 0;
   private smokeT = 0;
+  private castleRegenT = 0;
 
   // effects
   private fortFlash = 0;
@@ -431,87 +570,301 @@ export class Engine {
 
   private bakeGround(): HTMLCanvasElement {
     const g = document.createElement("canvas");
-    g.width = W;
-    g.height = H;
+    g.width = WW;
+    g.height = WH;
     const ctx = g.getContext("2d")!;
+    const rng = mulberry32(42);
 
-    // base
+    // Base biomes across 3x3 world
+    // North forest
+    ctx.fillStyle = "#1b2b20";
+    ctx.fillRect(0, 0, WW, 270);
+    // West quarry
+    ctx.fillStyle = "#262834";
+    ctx.fillRect(0, 270, 480, 270);
+    // Center castle courtyard
     ctx.fillStyle = "#201d2f";
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(480, 270, 480, 270);
+    // East ruins
+    ctx.fillStyle = "#2a2720";
+    ctx.fillRect(960, 270, 480, 270);
+    // South ashlands
+    ctx.fillStyle = "#271b21";
+    ctx.fillRect(0, 540, WW, 270);
 
-    // flagstone cells
-    const rng = mulberry32(7);
+    // Textured ground tiles
     const cell = 24;
-    for (let ty = 0; ty < H / cell; ty++) {
-      for (let tx = 0; tx < W / cell; tx++) {
+    for (let ty = 0; ty < WH / cell; ty++) {
+      for (let tx = 0; tx < WW / cell; tx++) {
+        const px = tx * cell;
+        const py = ty * cell;
         const v = rng();
-        ctx.fillStyle = v < 0.5 ? "#242139" : "#212035";
-        ctx.fillRect(tx * cell, ty * cell, cell, cell);
-        if (v < 0.35) {
-          ctx.fillStyle = "#2c2744";
-          ctx.fillRect(tx * cell + 3 + Math.floor(rng() * 14), ty * cell + 3 + Math.floor(rng() * 14), 3, 3);
-        }
-        if (v > 0.85) {
-          ctx.fillStyle = "#1a1826";
-          ctx.fillRect(tx * cell + 5 + Math.floor(rng() * 10), ty * cell + 5 + Math.floor(rng() * 10), 5, 2);
+        if (py < 270) {
+          ctx.fillStyle = v < 0.5 ? "#1f3224" : "#18271d";
+          ctx.fillRect(px, py, cell, cell);
+          if (v < 0.3) {
+            ctx.fillStyle = "#2c4d34";
+            ctx.fillRect(px + 5, py + 8, 3, 2);
+            ctx.fillRect(px + 14, py + 15, 2, 3);
+          }
+        } else if (py >= 540) {
+          ctx.fillStyle = v < 0.5 ? "#2e2027" : "#22171d";
+          ctx.fillRect(px, py, cell, cell);
+          if (v > 0.88) {
+            ctx.fillStyle = "#ff6a2a";
+            ctx.fillRect(px + 8, py + 10, 2, 2);
+          } else if (v < 0.25) {
+            ctx.fillStyle = "#3d2932";
+            ctx.fillRect(px + 4, py + 4, 5, 3);
+          }
+        } else if (px < 480) {
+          ctx.fillStyle = v < 0.5 ? "#2c2f3d" : "#232530";
+          ctx.fillRect(px, py, cell, cell);
+          if (v < 0.35) {
+            ctx.fillStyle = "#3c4054";
+            ctx.fillRect(px + 4 + Math.floor(rng() * 12), py + 4 + Math.floor(rng() * 12), 4, 3);
+          }
+        } else if (px >= 960) {
+          ctx.fillStyle = v < 0.5 ? "#322e25" : "#27241d";
+          ctx.fillRect(px, py, cell, cell);
+          if (v < 0.32) {
+            ctx.fillStyle = "#453e30";
+            ctx.fillRect(px + 6, py + 6, 5, 4);
+          }
+        } else {
+          ctx.fillStyle = v < 0.5 ? "#242139" : "#212035";
+          ctx.fillRect(px, py, cell, cell);
+          if (v < 0.35) {
+            ctx.fillStyle = "#2c2744";
+            ctx.fillRect(px + 3 + Math.floor(rng() * 14), py + 3 + Math.floor(rng() * 14), 3, 3);
+          }
+          if (v > 0.85) {
+            ctx.fillStyle = "#1a1826";
+            ctx.fillRect(px + 5 + Math.floor(rng() * 10), py + 5 + Math.floor(rng() * 10), 5, 2);
+          }
         }
       }
     }
 
-    // dirt paths (toward the keep)
-    ctx.fillStyle = "#2b2540";
-    ctx.fillRect(W / 2 - 14, WALL, 28, FORT.y - WALL);
-    ctx.fillRect(WALL, 90, FORT.x - WALL - 2, 28);
-    ctx.fillRect(FORT.x + FORT.w + 2, 90, W - WALL - FORT.x - FORT.w - 2, 28);
-    ctx.fillStyle = "#2e2846";
-    for (let i = 0; i < 40; i++) {
-      const px = W / 2 - 12 + Math.floor(rng() * 24);
-      const py = WALL + Math.floor(rng() * (FORT.y - WALL - 6));
-      ctx.fillRect(px, py, 3, 2);
+    // Courtyard stone border trim
+    ctx.strokeStyle = "#3c3757";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(482, 272, 476, 266);
+
+    // Radiating roads N / S / W / E
+    ctx.fillStyle = "#362e49";
+    ctx.fillRect(WW / 2 - 22, WALL, 44, WH - WALL * 2);
+    ctx.fillRect(WALL, 386, WW - WALL * 2, 38);
+    ctx.fillStyle = "#473d5e";
+    for (let i = 0; i < 220; i++) {
+      const horiz = i % 2 === 0;
+      const rx = horiz ? WALL + rng() * (WW - WALL * 2) : WW / 2 - 18 + rng() * 36;
+      const ry = horiz ? 390 + rng() * 30 : WALL + rng() * (WH - WALL * 2);
+      ctx.fillRect(rx, ry, 4, 2);
     }
 
-    // wall frame
-    ctx.fillStyle = "#2e2c42";
-    ctx.fillRect(0, 0, W, WALL);
-    ctx.fillRect(0, 0, WALL, H);
-    ctx.fillRect(W - WALL, 0, WALL, H);
-    ctx.fillRect(0, H - WALL, W, WALL);
-    ctx.fillStyle = "#3e3c5a";
-    for (let x = 2; x < W; x += 16) ctx.fillRect(x, WALL, 9, 5);
-    ctx.fillStyle = "#3e3c5a";
-    for (let y = 2; y < H; y += 16) {
-      ctx.fillRect(WALL, y, 5, 9);
-      ctx.fillRect(W - WALL - 5, y, 5, 9);
-    }
-    ctx.fillStyle = "#3e3c5a";
-    for (let x = 2; x < W; x += 16) ctx.fillRect(x, H - WALL - 5, 9, 5);
+    // Clear courtyard plaza around castle
+    ctx.fillStyle = "#2c2742";
+    ctx.fillRect(FORT.x - 42, FORT.y - 68, FORT.w + 84, FORT.h + 100);
+    ctx.strokeStyle = "#453d63";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(FORT.x - 42, FORT.y - 68, FORT.w + 84, FORT.h + 100);
 
-    // gate openings
-    ctx.fillStyle = PAL.gate;
-    for (const gGate of GATES) {
-      if (gGate.y < 50) {
-        ctx.fillRect(gGate.x - 16, 0, 32, WALL + 6);
-      } else {
-        const left = gGate.x < W / 2;
-        ctx.fillRect(left ? 0 : W - WALL - 6, gGate.y - 18, WALL + 6, 36);
-      }
+    // Biome decorative pine trees (North forest & outer ruins edges)
+    const treeRng = mulberry32(101);
+    for (let i = 0; i < 55; i++) {
+      const x = 40 + treeRng() * (WW - 80);
+      const y = 36 + treeRng() * 215;
+      if (Math.abs(x - WW / 2) < 48) continue;
+      ctx.drawImage(this.sprites.pineTree, x - 14, y - 24, 28, 32);
+    }
+    for (let i = 0; i < 20; i++) {
+      const x = 990 + treeRng() * 410;
+      const y = 290 + treeRng() * 225;
+      if (Math.abs(y - 405) < 36) continue;
+      ctx.drawImage(this.sprites.pineTree, x - 12, y - 22, 24, 28);
     }
 
-    // decor rocks
-    const decorRng = mulberry32(99);
-    for (let i = 0; i < 14; i++) {
-      const x = 30 + decorRng() * (W - 60);
-      const y = 40 + decorRng() * (H - 190);
-      if (Math.abs(x - W / 2) < 34 && y < FORT.y + 10) continue; // keep path clear
-      if (y > FORT.y - 14) continue;
-      const rock = decorRng() > 0.5 ? this.sprites.rock : this.sprites.rockDark;
-      const scl = 2 + Math.floor(decorRng() * 2);
+    // Quarry & ruins boulders
+    const rockRng = mulberry32(202);
+    for (let i = 0; i < 42; i++) {
+      const west = i < 28;
+      const x = west ? 34 + rockRng() * 420 : 990 + rockRng() * 410;
+      const y = 285 + rockRng() * 235;
+      if (Math.abs(y - 405) < 38) continue;
+      const rock = rockRng() > 0.45 ? this.sprites.rock : this.sprites.rockDark;
+      const scl = 2 + Math.floor(rockRng() * 2);
       ctx.globalAlpha = 0.85;
       ctx.drawImage(rock, x - rock.width, y - rock.height, rock.width * scl, rock.height * scl);
       ctx.globalAlpha = 1;
     }
 
+    // South ashlands obsidian rocks
+    for (let i = 0; i < 26; i++) {
+      const x = 40 + rockRng() * (WW - 80);
+      const y = 565 + rockRng() * 215;
+      if (Math.abs(x - WW / 2) < 46) continue;
+      const scl = 2 + Math.floor(rockRng() * 2);
+      ctx.drawImage(this.sprites.rockDark, x - 10, y - 8, 20 * (scl / 2), 16 * (scl / 2));
+    }
+
+    // Ruined stone pillars in East Ruins
+    ctx.fillStyle = "#5f5848";
+    for (const [px, py] of [
+      [1120, 325],
+      [1260, 320],
+      [1160, 480],
+      [1310, 495],
+    ]) {
+      ctx.fillRect(px - 6, py - 18, 12, 22);
+      ctx.fillStyle = "#7a715d";
+      ctx.fillRect(px - 8, py - 20, 16, 4);
+      ctx.fillStyle = "#5f5848";
+    }
+
+    // World outer border walls
+    ctx.fillStyle = "#2e2c42";
+    ctx.fillRect(0, 0, WW, WALL);
+    ctx.fillRect(0, 0, WALL, WH);
+    ctx.fillRect(WW - WALL, 0, WALL, WH);
+    ctx.fillRect(0, WH - WALL, WW, WALL);
+    ctx.fillStyle = "#3e3c5a";
+    for (let x = 2; x < WW; x += 20) {
+      ctx.fillRect(x, WALL, 10, 5);
+      ctx.fillRect(x, WH - WALL - 5, 10, 5);
+    }
+    for (let y = 2; y < WH; y += 20) {
+      ctx.fillRect(WALL, y, 5, 10);
+      ctx.fillRect(WW - WALL - 5, y, 5, 10);
+    }
+
+    // Subtle biome direction labels near courtyard exits
+    ctx.font = '7px "Press Start 2P", monospace';
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(255,210,58,0.55)";
+    ctx.fillText("WOODS ^", WW / 2, 286);
+    ctx.fillText("v ASH", WW / 2, 532);
+    ctx.fillText("< QUARRY", 522, 408);
+    ctx.fillText("RUINS >", 922, 408);
+
     return g;
+  }
+
+  private populateWorld() {
+    this.resources = [];
+    this.chests = [];
+    const pushNode = (kind: ResourceKind, x: number, y: number, amount = 1) => {
+      this.resources.push({
+        id: this.nodeId++,
+        kind,
+        x: clamp(x, WALL + 24, WW - WALL - 24),
+        y: clamp(y, WALL + 24, WH - WALL - 24),
+        amount,
+        bobT: Math.random() * 6,
+        collected: false,
+        respawnT: 0,
+      });
+    };
+
+    // North Forest — Wood rich
+    const forestSpots: [number, number][] = [
+      [600, 210], [840, 210], [520, 140], [920, 140], [670, 120],
+      [780, 110], [380, 175], [1080, 170], [260, 110], [1190, 115],
+    ];
+    for (const [x, y] of forestSpots) pushNode("wood", x, y, 2);
+
+    // West Quarry — Stone & Iron rich
+    const quarrySpots: [number, number, ResourceKind][] = [
+      [350, 330, "stone"], [330, 470, "stone"], [220, 360, "stone"],
+      [210, 460, "iron"], [110, 340, "stone"], [120, 480, "iron"],
+      [260, 295, "iron"], [160, 410, "stone"],
+    ];
+    for (const [x, y, k] of quarrySpots) pushNode(k, x, y, k === "iron" ? 1 : 2);
+
+    // East Ruins — Balanced Wood / Stone / Iron
+    const ruinSpots: [number, number, ResourceKind][] = [
+      [1080, 340, "wood"], [1140, 460, "stone"], [1230, 350, "iron"],
+      [1290, 440, "stone"], [1350, 330, "iron"], [1360, 480, "wood"],
+      [1210, 490, "iron"],
+    ];
+    for (const [x, y, k] of ruinSpots) pushNode(k, x, y, k === "iron" ? 1 : 2);
+
+    // South Ashlands — Rare Iron & Stone
+    const ashSpots: [number, number, ResourceKind][] = [
+      [620, 620, "stone"], [820, 620, "iron"], [510, 690, "iron"],
+      [930, 690, "stone"], [680, 740, "iron"], [780, 745, "stone"],
+      [360, 670, "iron"], [1110, 680, "iron"],
+    ];
+    for (const [x, y, k] of ashSpots) pushNode(k, x, y, 2);
+
+    // Courtyard starter pickups so players immediately see & feel looting!
+    pushNode("wood", FORT.x - 24, FORT.y - 44, 2);
+    pushNode("stone", FORT.x + FORT.w + 24, FORT.y - 44, 2);
+    pushNode("iron", WW / 2, FORT.y - 76, 1);
+
+    // Treasure chests in outer zones
+    const chestSpots: [number, number, number, number, number, number, boolean][] = [
+      [720, 72, 55, 3, 2, 1, true],
+      [250, 88, 60, 4, 2, 1, false],
+      [1210, 86, 60, 3, 2, 2, false],
+      [88, 405, 65, 1, 4, 2, true],
+      [1355, 405, 65, 2, 3, 2, true],
+      [290, 690, 75, 2, 3, 3, false],
+      [1140, 690, 75, 2, 3, 3, false],
+      [720, 750, 90, 3, 3, 3, true],
+    ];
+    for (const [x, y, gold, wood, stone, iron, hasPotion] of chestSpots) {
+      this.chests.push({
+        id: this.chestId++,
+        x,
+        y,
+        opened: false,
+        gold,
+        wood,
+        stone,
+        iron,
+        hasPotion,
+        bobT: Math.random() * 6,
+      });
+    }
+
+    // Roaming frontier guards near outer chests (do NOT block wave completion)
+    const guardSpots: [EnemyType, number, number][] = [
+      ["goblin", 720, 105],
+      ["archer", 290, 120],
+      ["archer", 1180, 120],
+      ["orc", 145, 405],
+      ["skeleton", 1300, 405],
+      ["orc", 330, 665],
+      ["archer", 1110, 665],
+      ["orc", 720, 710],
+    ];
+    for (const [type, gx, gy] of guardSpots) {
+      const stats = enemyStats(type, Math.max(1, this.level));
+      this.enemies.push({
+        id: this.enemyId++,
+        type,
+        x: gx,
+        y: gy,
+        hp: stats.hp,
+        maxHp: stats.hp,
+        speed: stats.speed * 0.9,
+        r: stats.r,
+        scale: stats.scale,
+        attackRange: stats.attackRange,
+        attackDmg: stats.attackDmg,
+        attackCd: 0.8,
+        rangedCd: 2.0,
+        atkT: 0,
+        spawnT: 0,
+        hitT: 0,
+        walkT: Math.random() * 10,
+        wobble: Math.random() * Math.PI * 2,
+        isFrontier: true,
+        guardX: gx,
+        guardY: gy,
+      });
+    }
   }
 
   // ── lifecycle ───────────────────────────────────────────────
@@ -543,7 +896,9 @@ export class Engine {
     this.combo = 0;
     this.comboT = 0;
     this.kills = 0;
+    this.fortMax = 100;
     this.fortHp = this.fortMax;
+    this.castleLevel = 1;
     this.soldiers = 1;
     this.archerCount = 0;
     this.bladeLvl = 1;
@@ -552,6 +907,12 @@ export class Engine {
     this.repairs = 0;
     this.banners = 0;
     this.bannerActiveT = 0;
+    this.carriedWood = 0;
+    this.carriedStone = 0;
+    this.carriedIron = 0;
+    this.vaultWood = 0;
+    this.vaultStone = 0;
+    this.vaultIron = 0;
     this.allies = [];
     this.archers = [];
     this.arrows = [];
@@ -560,8 +921,8 @@ export class Engine {
     this.particles = [];
     this.texts = [];
     this.hearts = [];
-    this.player.x = W / 2;
-    this.player.y = FORT.y - 34;
+    this.player.x = WW / 2;
+    this.player.y = FORT.y - 38;
     this.player.hp = this.playerMaxHp();
     this.player.facing = -Math.PI / 2;
     this.player.swingT = 0;
@@ -569,11 +930,15 @@ export class Engine {
     this.player.invulnT = 0;
     this.player.kx = 0;
     this.player.ky = 0;
+    this.camX = clamp(this.player.x - W / 2, 0, WW - W);
+    this.camY = clamp(this.player.y - H / 2, 0, WH - H);
     this.gameOverReason = null;
     this.phase = "playing";
     this.paused = false;
     this.inventoryOpen = false;
     this.whiteFlash = 0.35;
+    this.level = lv;
+    this.populateWorld();
     this.startLevel(lv);
   }
 
@@ -586,11 +951,89 @@ export class Engine {
     this.arrows = [];
     this.coins = [];
     this.enemies = [];
+    this.resources = [];
+    this.chests = [];
     this.spawnQueue = [];
     this.texts = [];
     this.particles = [];
     this.hearts = [];
     this.banner = null;
+    this.camX = clamp(WW / 2 - W / 2, 0, WW - W);
+    this.camY = clamp(FORT.y - H / 2, 0, WH - H);
+  }
+
+  private currentZoneName(): string {
+    const px = this.player.x;
+    const py = this.player.y;
+    if (py < 270) return "WOODS";
+    if (py > 540) return "ASHLANDS";
+    if (px < 480) return "QUARRY";
+    if (px > 960) return "RUINS";
+    return "CASTLE";
+  }
+
+  upgradeCastle(): boolean {
+    if (this.phase !== "playing" || this.castleLevel >= MAX_CASTLE) return false;
+    this.sfx.ensure();
+    const cost = CASTLE_COSTS[this.castleLevel - 1];
+    if (
+      this.gold < cost.gold ||
+      this.vaultWood < cost.wood ||
+      this.vaultStone < cost.stone ||
+      this.vaultIron < cost.iron
+    ) {
+      this.sfx.deny();
+      return false;
+    }
+    this.gold -= cost.gold;
+    this.vaultWood -= cost.wood;
+    this.vaultStone -= cost.stone;
+    this.vaultIron -= cost.iron;
+    this.castleLevel++;
+    const hpBonus = 20 + this.castleLevel * 20;
+    this.fortMax += hpBonus;
+    this.fortHp = Math.min(this.fortMax, this.fortHp + hpBonus);
+    this.whiteFlash = 0.28;
+    this.shake(0.35, 4);
+    this.burst(FORT_CENTER.x, FORT.y + 8, ["#ffd23a", "#9fd3ff", "#eef2fb"], 24, 90, 3);
+    this.addText(FORT_CENTER.x, FORT.y - 24, `CASTLE LV ${this.castleLevel}!`, "#ffd23a", 10);
+    this.sfx.castleUp();
+    this.pushHud();
+    return true;
+  }
+
+  returnToCastle() {
+    if (this.phase !== "playing") return;
+    this.sfx.ensure();
+    this.sfx.uiClick();
+    this.player.x = WW / 2;
+    this.player.y = FORT.y - 34;
+    this.depositCarried();
+    this.burst(this.player.x, this.player.y - 10, ["#ffd23a", "#9fd3ff"], 12, 60, 2);
+  }
+
+  private depositCarried() {
+    const total = this.carriedWood + this.carriedStone + this.carriedIron;
+    if (total <= 0) return;
+    const w = this.carriedWood;
+    const s = this.carriedStone;
+    const ir = this.carriedIron;
+    this.vaultWood += w;
+    this.vaultStone += s;
+    this.vaultIron += ir;
+    this.carriedWood = 0;
+    this.carriedStone = 0;
+    this.carriedIron = 0;
+    const bonusGold = total * 2;
+    this.gold += bonusGold;
+    this.sfx.deposit();
+    this.burst(DEPOSIT_SPOT.x, DEPOSIT_SPOT.y, ["#ffd23a", "#6ee07a", "#9fd3ff"], 14, 65, 2);
+    const parts: string[] = [];
+    if (w > 0) parts.push(`+${w}W`);
+    if (s > 0) parts.push(`+${s}S`);
+    if (ir > 0) parts.push(`+${ir}I`);
+    this.addText(FORT_CENTER.x, FORT.y - 20, `${parts.join(" ")}  +${bonusGold}G`, "#ffd23a", 8);
+    this.pushHud();
   }
 
   private playerMaxHp() {
@@ -664,6 +1107,12 @@ export class Engine {
     if (this.archerCount < MAX_ARCHERS && this.gold >= UPGRADE_COSTS.archer[this.archerCount]) return true;
     if (this.bladeLvl < MAX_GEAR && this.gold >= UPGRADE_COSTS.blade[this.bladeLvl - 1]) return true;
     if (this.armorLvl < MAX_GEAR && this.gold >= UPGRADE_COSTS.armor[this.armorLvl - 1]) return true;
+    if (this.castleLevel < MAX_CASTLE) {
+      const c = CASTLE_COSTS[this.castleLevel - 1];
+      if (this.gold >= c.gold && this.vaultWood >= c.wood && this.vaultStone >= c.stone && this.vaultIron >= c.iron) {
+        return true;
+      }
+    }
     return false;
   }
 
@@ -813,7 +1262,7 @@ export class Engine {
       this.bannerActiveT = 10;
       this.whiteFlash = 0.2;
       this.burst(this.player.x, this.player.y - 10, ["#ffd23a", "#ff8a2a", "#ffffff"], 18, 80, 2);
-      this.addText(W / 2, 108, "WAR CRY!", "#ffd23a", 12);
+      this.addText(this.player.x, this.player.y - 34, "WAR CRY!", "#ffd23a", 12);
       this.sfx.rally();
       this.pushHud();
       return true;
@@ -873,6 +1322,7 @@ export class Engine {
       else if (this.paused) this.togglePause();
     }
     if (e.code === "KeyI" || e.code === "KeyB") this.toggleInventory();
+    if (e.code === "KeyC") this.returnToCastle();
     if (e.code === "KeyQ") this.useItem("potion");
     if (e.code === "KeyR") this.useItem("repair");
     if (e.code === "KeyE") this.useItem("banner");
@@ -941,11 +1391,11 @@ export class Engine {
     const jitterY = type === "ogre" ? 0 : (Math.random() - 0.5) * 20;
     let sx = gate.x + jitterX;
     let sy = gate.y + jitterY;
-    if (gate.y < 50) {
-      sx = gate.x + (Math.random() - 0.5) * 40;
-      sy = gate.y + 4;
+    if (Math.abs(gate.x - WW / 2) < 10) {
+      sx = gate.x + (Math.random() - 0.5) * 44;
+      sy = gate.y + (gate.y < WH / 2 ? 6 : -6);
     } else {
-      sx = gate.x + (gate.x < W / 2 ? 6 : -6);
+      sx = gate.x + (gate.x < WW / 2 ? 6 : -6);
       sy = gate.y + jitterY;
     }
     this.enemies.push({
@@ -1010,7 +1460,7 @@ export class Engine {
     if (e.type === "ogre") {
       this.shake(0.5, 6);
       this.whiteFlash = 0.25;
-      this.addText(W / 2, 90, "BOSS DOWN!", "#ffffff", 14);
+      this.addText(e.x, e.y - 62, "BOSS DOWN!", "#ffffff", 12);
     } else {
       this.shake(0.08, 1.5);
     }
@@ -1018,6 +1468,23 @@ export class Engine {
     // heart drop
     if (Math.random() < 0.13 && this.hearts.length < 3) {
       this.hearts.push({ x: e.x, y: e.y, life: 12, t: 0 });
+    }
+
+    // occasional resource loot drop (guaranteed for ogre)
+    if (e.type === "ogre" || Math.random() < 0.24) {
+      const roll = Math.random();
+      const kind: ResourceKind =
+        e.type === "ogre" ? "iron" : roll < 0.45 ? "wood" : roll < 0.8 ? "stone" : "iron";
+      this.resources.push({
+        id: this.nodeId++,
+        kind,
+        x: clamp(e.x + (Math.random() - 0.5) * 14, WALL + 16, WW - WALL - 16),
+        y: clamp(e.y + (Math.random() - 0.5) * 10, WALL + 16, WH - WALL - 16),
+        amount: e.type === "ogre" ? 3 : 1,
+        bobT: Math.random() * 6,
+        collected: false,
+        respawnT: -1, // one-shot enemy drop
+      });
     }
 
     this.enemies = this.enemies.filter((x) => x.id !== e.id);
@@ -1153,6 +1620,22 @@ export class Engine {
     this.updateArrows(dt);
     this.updateEnemies(dt);
     this.updateHearts(dt);
+    this.updateResourcesAndChests(dt);
+
+    // passive castle regen from level 3+
+    if (this.castleLevel >= 3 && this.fortHp > 0 && this.fortHp < this.fortMax) {
+      this.castleRegenT += dt;
+      if (this.castleRegenT >= 2.0) {
+        this.castleRegenT = 0;
+        this.fortHp = Math.min(this.fortMax, this.fortHp + (this.castleLevel - 2));
+      }
+    }
+
+    // smooth camera follow
+    const targetCamX = clamp(this.player.x - W / 2, 0, WW - W);
+    const targetCamY = clamp(this.player.y - H / 2, 0, WH - H);
+    this.camX += (targetCamX - this.camX) * Math.min(1, 8.5 * dt);
+    this.camY += (targetCamY - this.camY) * Math.min(1, 8.5 * dt);
 
     // smoke when fort is hurt
     if (this.fortHp > 0 && this.fortHp < this.fortMax * 0.45) {
@@ -1183,9 +1666,10 @@ export class Engine {
       }
     }
 
-    // level clear
+    // level clear (exclude roaming frontier guards)
     if (this.phase !== "playing") return;
-    if (!this.levelClearing && this.spawnQueue.length === 0 && this.enemies.length === 0) {
+    const waveEnemiesLeft = this.enemies.filter((e) => !e.isFrontier).length;
+    if (!this.levelClearing && this.spawnQueue.length === 0 && waveEnemiesLeft === 0) {
       this.levelClearing = true;
       this.levelClearT = 2.6;
       const bonus = 20 * this.level;
@@ -1197,8 +1681,15 @@ export class Engine {
         a.respawnT = 0;
         a.hp = a.maxHp;
       }
+      // regrow harvested world resource nodes between waves
+      for (const r of this.resources) {
+        if (r.collected && r.respawnT >= 0) {
+          r.collected = false;
+          r.respawnT = 0;
+        }
+      }
       this.banner = "LEVEL CLEAR";
-      this.bannerSub = `+${goldBonus}G  ·  KEEP +12  ·  [I] SHOP`;
+      this.bannerSub = `+${goldBonus}G  ·  KEEP +12  ·  EXPLORE!`;
       this.bannerT = 2.2;
       this.sfx.levelUp();
     }
@@ -1231,9 +1722,9 @@ export class Engine {
     p.x += (mx * speed + p.kx) * dt;
     p.y += (my * speed + p.ky) * dt;
 
-    // bounds
-    p.x = clamp(p.x, WALL + 8, W - WALL - 8);
-    p.y = clamp(p.y, WALL + 10, H - WALL - 2);
+    // bounds (open world)
+    p.x = clamp(p.x, WALL + 8, WW - WALL - 8);
+    p.y = clamp(p.y, WALL + 10, WH - WALL - 2);
 
     // fort collision (circle vs rect)
     const nx = clamp(p.x, FORT.x, FORT.x + FORT.w);
@@ -1244,6 +1735,13 @@ export class Engine {
       const push = PLAYER.R - d;
       p.x += Math.cos(ang) * push;
       p.y += Math.sin(ang) * push;
+    }
+
+    // auto-deposit carried resources when returning to the castle courtyard
+    if (this.carriedWood + this.carriedStone + this.carriedIron > 0) {
+      if (dist(p.x, p.y, DEPOSIT_SPOT.x, DEPOSIT_SPOT.y) <= DEPOSIT_SPOT.r || d < 30) {
+        this.depositCarried();
+      }
     }
 
     if (len > 0.08) p.walkT += dt * (0.7 + len * 0.5);
@@ -1288,6 +1786,11 @@ export class Engine {
         }
       }
     }
+    for (const c of this.chests) {
+      if (!c.opened && dist(p.x, p.y, c.x, c.y) < range + 14) {
+        this.openChest(c);
+      }
+    }
   }
 
   private updateAllies(dt: number) {
@@ -1315,11 +1818,12 @@ export class Engine {
       if (a.hurtT > 0) a.hurtT -= dt;
       if (a.swingCd > 0) a.swingCd -= dt;
 
-      // find closest active enemy
+      // find closest active enemy defending the keep area
       let target: Enemy | null = null;
-      let bestD = 210;
+      let bestD = 220;
       for (const e of this.enemies) {
         if (e.spawnT > 0.25) continue;
+        if (e.isFrontier && dist(e.x, e.y, FORT_CENTER.x, FORT_CENTER.y) > 220) continue;
         const d = dist(a.x, a.y, e.x, e.y);
         if (d < bestD) {
           bestD = d;
@@ -1381,8 +1885,8 @@ export class Engine {
       }
 
       // keep away from fort & walls
-      a.x = clamp(a.x, WALL + 8, W - WALL - 8);
-      a.y = clamp(a.y, WALL + 10, H - WALL - 2);
+      a.x = clamp(a.x, WALL + 8, WW - WALL - 8);
+      a.y = clamp(a.y, WALL + 10, WH - WALL - 2);
       const nx = clamp(a.x, FORT.x, FORT.x + FORT.w);
       const ny = clamp(a.y, FORT.y, FORT.y + FORT.h);
       const dFort = dist(a.x, a.y, nx, ny);
@@ -1414,14 +1918,15 @@ export class Engine {
 
   private updateArchers(dt: number) {
     const buffCd = this.bannerActiveT > 0 ? 0.65 : 1;
-    const dmg = 1 + Math.floor(this.bladeLvl / 2);
+    const dmg = 1 + Math.floor(this.bladeLvl / 2) + Math.floor((this.castleLevel - 1) / 2);
+    const cdBase = Math.max(0.75, 1.35 - (this.castleLevel - 1) * 0.11);
     for (const ar of this.archers) {
       if (ar.shootT > 0) ar.shootT -= dt;
       if (ar.cd > 0) ar.cd -= dt;
       if (ar.cd > 0) continue;
 
       let target: Enemy | null = null;
-      let bestD = 260;
+      let bestD = 270 + (this.castleLevel - 1) * 14;
       for (const e of this.enemies) {
         if (e.spawnT > 0.2) continue;
         const d = dist(ar.x, ar.y, e.x, e.y);
@@ -1432,17 +1937,17 @@ export class Engine {
       }
       if (target) {
         const ang = Math.atan2(target.y - ar.y, target.x - ar.x);
-        const speed = 210;
+        const speed = 215;
         this.arrows.push({
           x: ar.x,
           y: ar.y - 6,
           vx: Math.cos(ang) * speed,
           vy: Math.sin(ang) * speed,
           dmg,
-          life: 1.4,
+          life: 1.5,
           fromEnemy: false,
         });
-        ar.cd = 1.35 * buffCd;
+        ar.cd = cdBase * buffCd;
         ar.shootT = 0.22;
         this.sfx.arrow();
       }
@@ -1455,7 +1960,7 @@ export class Engine {
       arrow.life -= dt;
       arrow.x += arrow.vx * dt;
       arrow.y += arrow.vy * dt;
-      if (arrow.x < 0 || arrow.x > W || arrow.y < 0 || arrow.y > H) {
+      if (arrow.x < 0 || arrow.x > WW || arrow.y < 0 || arrow.y > WH) {
         arrow.life = 0;
         continue;
       }
@@ -1514,6 +2019,72 @@ export class Engine {
       e.wobble += dt;
 
       if (e.spawnT > 0) continue; // fading in — no actions
+
+      // frontier guards patrol their outer biome & only engage nearby players
+      if (e.isFrontier) {
+        const gx = e.guardX ?? e.x;
+        const gy = e.guardY ?? e.y;
+        const dp = dist(e.x, e.y, p.x, p.y);
+        const dg = dist(e.x, e.y, gx, gy);
+        if (dp < 145 && dg < 220) {
+          if (e.type === "archer") {
+            if (dp <= e.attackRange) {
+              if (e.attackCd <= 0) {
+                const ang = Math.atan2(p.y - e.y, p.x - e.x);
+                this.arrows.push({
+                  x: e.x,
+                  y: e.y - 8,
+                  vx: Math.cos(ang) * 130,
+                  vy: Math.sin(ang) * 130,
+                  dmg: e.attackDmg,
+                  life: 1.9,
+                  fromEnemy: true,
+                });
+                e.attackCd = enemyStats(e.type, this.level).attackCd;
+                e.atkT = 0.25;
+                this.sfx.arrow();
+              }
+            } else {
+              const ang = Math.atan2(p.y - e.y, p.x - e.x);
+              e.x += Math.cos(ang) * e.speed * dt;
+              e.y += Math.sin(ang) * e.speed * dt;
+            }
+          } else {
+            const range = e.attackRange + e.r + PLAYER.R;
+            if (this.level >= 2 && dp > range && e.rangedCd <= 0 && (e.type === "skeleton" || e.type === "orc") && dp > 55 && dp < 150) {
+              const ang = Math.atan2(p.y - e.y, p.x - e.x);
+              this.arrows.push({
+                x: e.x,
+                y: e.y - 8,
+                vx: Math.cos(ang) * 130,
+                vy: Math.sin(ang) * 130,
+                dmg: Math.max(5, Math.round(e.attackDmg * 0.65)),
+                life: 1.8,
+                fromEnemy: true,
+              });
+              e.rangedCd = 2.9;
+              e.atkT = 0.22;
+              this.sfx.arrow();
+            }
+            if (dp <= range) {
+              if (e.attackCd <= 0) {
+                e.attackCd = enemyStats(e.type, this.level).attackCd;
+                e.atkT = 0.3;
+                this.damagePlayer(e.attackDmg, e);
+              }
+            } else {
+              const ang = Math.atan2(p.y - e.y, p.x - e.x);
+              e.x += Math.cos(ang) * e.speed * dt;
+              e.y += Math.sin(ang) * e.speed * dt;
+            }
+          }
+        } else if (dg > 10) {
+          const ang = Math.atan2(gy - e.y, gx - e.x);
+          e.x += Math.cos(ang) * e.speed * 0.75 * dt;
+          e.y += Math.sin(ang) * e.speed * 0.75 * dt;
+        }
+        continue;
+      }
 
       // ranged enemy archer behavior
       if (e.type === "archer") {
@@ -1597,8 +2168,8 @@ export class Engine {
       const d = dist(e.x, e.y, tx, ty);
       const range = e.attackRange + e.r + (targetKind === "fort" ? 0 : PLAYER.R);
 
-      // melee enemies also throw/shoot arrows while advancing at range
-      if (d > range && e.rangedCd <= 0) {
+      // melee enemies also throw/shoot arrows while advancing at range (level 2+)
+      if (this.level >= 2 && d > range && e.rangedCd <= 0) {
         if (e.type === "skeleton" && d > 58 && d < 165) {
           const ang = Math.atan2(ty - e.y, tx - e.x);
           this.arrows.push({
@@ -1683,10 +2254,64 @@ export class Engine {
       }
     }
 
-    // keep enemies inside arena
+    // keep enemies inside world
     for (const e of this.enemies) {
-      e.x = clamp(e.x, WALL + 4, W - WALL - 4);
-      e.y = clamp(e.y, WALL + 4, H - WALL - 4);
+      e.x = clamp(e.x, WALL + 4, WW - WALL - 4);
+      e.y = clamp(e.y, WALL + 4, WH - WALL - 4);
+    }
+  }
+
+  private openChest(c: Chest) {
+    if (c.opened) return;
+    c.opened = true;
+    this.gold += c.gold;
+    this.carriedWood += c.wood;
+    this.carriedStone += c.stone;
+    this.carriedIron += c.iron;
+    if (c.hasPotion) this.potions++;
+    this.sfx.chest();
+    this.burst(c.x, c.y - 6, ["#ffd23a", "#ff8a2a", "#9fd3ff", "#6ee07a"], 16, 75, 2);
+    const parts: string[] = [`+${c.gold}G`];
+    if (c.wood > 0) parts.push(`+${c.wood}W`);
+    if (c.stone > 0) parts.push(`+${c.stone}S`);
+    if (c.iron > 0) parts.push(`+${c.iron}I`);
+    if (c.hasPotion) parts.push("+POT");
+    this.addText(c.x, c.y - 20, parts.join(" "), "#ffd23a", 7);
+    this.pushHud();
+  }
+
+  private updateResourcesAndChests(dt: number) {
+    const p = this.player;
+    for (const r of this.resources) {
+      r.bobT += dt;
+      if (r.collected) {
+        if (r.respawnT >= 0) {
+          r.respawnT -= dt;
+          if (r.respawnT <= 0) r.collected = false;
+        }
+        continue;
+      }
+      if (dist(p.x, p.y, r.x, r.y) < 18) {
+        r.collected = true;
+        if (r.respawnT >= 0) r.respawnT = 32;
+        if (r.kind === "wood") this.carriedWood += r.amount;
+        else if (r.kind === "stone") this.carriedStone += r.amount;
+        else this.carriedIron += r.amount;
+        const label = r.kind === "wood" ? `+${r.amount} WOOD` : r.kind === "stone" ? `+${r.amount} STONE` : `+${r.amount} IRON`;
+        const col = r.kind === "wood" ? "#d9a066" : r.kind === "stone" ? "#c9cddb" : "#9fd3ff";
+        this.sfx.pickup();
+        this.burst(r.x, r.y - 4, [col, "#ffffff"], 7, 45, 2);
+        this.addText(r.x, r.y - 16, label, col, 7);
+        this.pushHud();
+      }
+    }
+    this.resources = this.resources.filter((r) => !(r.collected && r.respawnT < 0));
+
+    for (const c of this.chests) {
+      c.bobT += dt;
+      if (!c.opened && dist(p.x, p.y, c.x, c.y) < 20) {
+        this.openChest(c);
+      }
     }
   }
 
@@ -1728,9 +2353,17 @@ export class Engine {
       gold: this.gold,
       mult: this.mult,
       level: this.level,
-      remaining: this.spawnQueue.length + this.enemies.length,
+      remaining: this.spawnQueue.length + this.enemies.filter((e) => !e.isFrontier).length,
       fortHp: this.fortHp,
       fortMax: this.fortMax,
+      castleLevel: this.castleLevel,
+      carriedWood: this.carriedWood,
+      carriedStone: this.carriedStone,
+      carriedIron: this.carriedIron,
+      vaultWood: this.vaultWood,
+      vaultStone: this.vaultStone,
+      vaultIron: this.vaultIron,
+      zoneName: this.currentZoneName(),
       playerHp: this.player.hp,
       playerMax: this.playerMaxHp(),
       army: this.soldiers,
@@ -1764,10 +2397,17 @@ export class Engine {
       ctx.translate((Math.random() * 2 - 1) * m, (Math.random() * 2 - 1) * m);
     }
 
+    // world camera pass
+    ctx.save();
+    ctx.translate(Math.round(-this.camX), Math.round(-this.camY));
+
     ctx.drawImage(this.ground, 0, 0);
+    this.drawDepositZone(ctx);
     this.drawTorches(ctx);
     this.drawFort(ctx);
     this.drawArchers(ctx);
+    this.drawResources(ctx);
+    this.drawChests(ctx);
 
     // hearts
     for (const h of this.hearts) {
@@ -1852,6 +2492,8 @@ export class Engine {
     }
     ctx.globalAlpha = 1;
 
+    ctx.restore(); // end world camera pass
+
     // hurt vignette
     if (this.redFlash > 0) {
       const alpha = clamp(this.redFlash / 0.35, 0, 1) * 0.4;
@@ -1868,6 +2510,153 @@ export class Engine {
       ctx.fillRect(0, 0, W, H);
     }
 
+    // screen-space minimap
+    if (this.phase === "playing") {
+      this.drawMinimap(ctx);
+    }
+
+    ctx.restore();
+  }
+
+  private drawDepositZone(ctx: CanvasRenderingContext2D) {
+    const carrying = this.carriedWood + this.carriedStone + this.carriedIron > 0;
+    const pulse = 0.5 + 0.5 * Math.sin(this.ambientT * 6);
+    ctx.save();
+    ctx.fillStyle = carrying
+      ? `rgba(255,210,58,${0.18 + pulse * 0.16})`
+      : "rgba(159,211,255,0.08)";
+    ctx.beginPath();
+    ctx.ellipse(DEPOSIT_SPOT.x, DEPOSIT_SPOT.y + 4, 30, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = carrying
+      ? `rgba(255,210,58,${0.55 + pulse * 0.35})`
+      : "rgba(255,255,255,0.16)";
+    ctx.lineWidth = carrying ? 2 : 1;
+    ctx.beginPath();
+    ctx.ellipse(DEPOSIT_SPOT.x, DEPOSIT_SPOT.y + 4, 30, 11, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (carrying) {
+      ctx.font = '6px "Press Start 2P", monospace';
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#151021";
+      ctx.fillText("DEPOSIT", DEPOSIT_SPOT.x + 1, DEPOSIT_SPOT.y - 10 + 1);
+      ctx.fillStyle = "#ffd23a";
+      ctx.fillText("DEPOSIT", DEPOSIT_SPOT.x, DEPOSIT_SPOT.y - 10);
+    }
+    ctx.restore();
+  }
+
+  private drawResources(ctx: CanvasRenderingContext2D) {
+    for (const r of this.resources) {
+      if (r.collected) continue;
+      if (r.x < this.camX - 24 || r.x > this.camX + W + 24 || r.y < this.camY - 24 || r.y > this.camY + H + 24) {
+        continue;
+      }
+      const sp =
+        r.kind === "wood"
+          ? this.sprites.wood
+          : r.kind === "stone"
+          ? this.sprites.stoneItem
+          : this.sprites.ironItem;
+      const bob = Math.sin(r.bobT * 3.8) * 1.8;
+      // soft glow ring
+      ctx.fillStyle =
+        r.kind === "wood"
+          ? "rgba(217,160,102,0.22)"
+          : r.kind === "stone"
+          ? "rgba(201,205,219,0.22)"
+          : "rgba(159,211,255,0.28)";
+      ctx.beginPath();
+      ctx.ellipse(r.x, r.y + 4, 8, 3.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.drawImage(sp, r.x - sp.width, r.y - sp.height + bob, sp.width * 2, sp.height * 2);
+    }
+  }
+
+  private drawChests(ctx: CanvasRenderingContext2D) {
+    for (const c of this.chests) {
+      if (c.x < this.camX - 28 || c.x > this.camX + W + 28 || c.y < this.camY - 28 || c.y > this.camY + H + 28) {
+        continue;
+      }
+      const sp = c.opened ? this.sprites.chestOpen : this.sprites.chestClosed;
+      if (!c.opened) {
+        const pulse = 0.2 + 0.14 * Math.sin(c.bobT * 5);
+        ctx.fillStyle = `rgba(255,210,58,${pulse})`;
+        ctx.beginPath();
+        ctx.ellipse(c.x, c.y + 4, 13, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = "rgba(0,0,0,0.28)";
+        ctx.beginPath();
+        ctx.ellipse(c.x, c.y + 4, 11, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.drawImage(sp, c.x - sp.width, c.y - sp.height, sp.width * 2, sp.height * 2);
+    }
+  }
+
+  private drawMinimap(ctx: CanvasRenderingContext2D) {
+    const mw = 84;
+    const mh = 48;
+    const mx = W - mw - 6;
+    const my = H - mh - 6;
+    const sx = mw / WW;
+    const sy = mh / WH;
+
+    ctx.save();
+    ctx.fillStyle = "rgba(11,9,18,0.82)";
+    ctx.fillRect(mx - 2, my - 2, mw + 4, mh + 4);
+    ctx.strokeStyle = "#3a3054";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(mx - 1.5, my - 1.5, mw + 3, mh + 3);
+
+    // biome quadrants
+    ctx.fillStyle = "#264628"; // woods N
+    ctx.fillRect(mx, my, mw, mh / 3);
+    ctx.fillStyle = "#3f2e3a"; // ashlands S
+    ctx.fillRect(mx, my + (mh * 2) / 3, mw, mh / 3);
+    ctx.fillStyle = "#3d3f4d"; // quarry W
+    ctx.fillRect(mx, my + mh / 3, mw / 3, mh / 3);
+    ctx.fillStyle = "#3e463a"; // ruins E
+    ctx.fillRect(mx + (mw * 2) / 3, my + mh / 3, mw / 3, mh / 3);
+    ctx.fillStyle = "#2d522f"; // center courtyard
+    ctx.fillRect(mx + mw / 3, my + mh / 3, mw / 3, mh / 3);
+
+    // castle rect
+    ctx.fillStyle = "#d23c3c";
+    ctx.fillRect(mx + FORT.x * sx, my + FORT.y * sy, FORT.w * sx, Math.max(3, FORT.h * sy));
+
+    // resources
+    for (const r of this.resources) {
+      if (r.collected) continue;
+      ctx.fillStyle = r.kind === "wood" ? "#d9a066" : r.kind === "stone" ? "#c9cddb" : "#9fd3ff";
+      ctx.fillRect(mx + r.x * sx - 1, my + r.y * sy - 1, 2, 2);
+    }
+
+    // unopened chests
+    ctx.fillStyle = "#ffd23a";
+    for (const c of this.chests) {
+      if (c.opened) continue;
+      ctx.fillRect(mx + c.x * sx - 1.5, my + c.y * sy - 1.5, 3, 3);
+    }
+
+    // enemies
+    for (const e of this.enemies) {
+      ctx.fillStyle = e.isFrontier ? "#ff8a2a" : "#ff4a4a";
+      ctx.fillRect(mx + e.x * sx - 1, my + e.y * sy - 1, 2, 2);
+    }
+
+    // allies
+    ctx.fillStyle = "#69b7ff";
+    for (const a of this.allies) {
+      if (a.respawnT > 0) continue;
+      ctx.fillRect(mx + a.x * sx - 1, my + a.y * sy - 1, 2, 2);
+    }
+
+    // player dot
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(mx + this.player.x * sx - 1.5, my + this.player.y * sy - 1.5, 3, 3);
     ctx.restore();
   }
 
@@ -1890,31 +2679,54 @@ export class Engine {
 
   private drawFort(ctx: CanvasRenderingContext2D) {
     const { x, y, w, h } = FORT;
+    const lv = this.castleLevel;
+    const trim = lv >= 5 ? "#ffd23a" : lv >= 3 ? "#9fd3ff" : PAL.stone3;
+    const bodyCol = lv >= 4 ? "#64697f" : lv >= 2 ? "#73768c" : PAL.stone2;
+    const turretLift = (lv - 1) * 3;
+    const bannerCol = lv >= 5 ? "#ffd23a" : lv >= 3 ? "#2b6cb0" : PAL.red;
+
     // shadow
     ctx.fillStyle = "rgba(0,0,0,0.4)";
     ctx.fillRect(x - 6, y + h, w + 12, 9);
     // main body
-    ctx.fillStyle = PAL.stone2;
+    ctx.fillStyle = bodyCol;
     ctx.fillRect(x, y + 10, w, h - 10);
+    // reinforced trim band
+    ctx.fillStyle = trim;
+    ctx.fillRect(x, y + 10, w, 3);
     // crenellated top
+    ctx.fillStyle = bodyCol;
     for (let bx = x; bx < x + w; bx += 18) ctx.fillRect(bx, y, 11, 10);
-    // side turrets
+    // side turrets (grow taller with castleLevel)
     for (const tx of [x + 8, x + w - 34]) {
-      ctx.fillStyle = PAL.stone2;
-      ctx.fillRect(tx, y - 6, 26, h + 6);
-      for (let bx = tx; bx < tx + 26; bx += 9) ctx.fillRect(bx, y - 12, 6, 7);
-      ctx.fillStyle = PAL.stone3;
+      ctx.fillStyle = bodyCol;
+      ctx.fillRect(tx, y - 6 - turretLift, 26, h + 6 + turretLift);
+      for (let bx = tx; bx < tx + 26; bx += 9) ctx.fillRect(bx, y - 12 - turretLift, 6, 7);
+      ctx.fillStyle = trim;
       ctx.fillRect(tx, y + 18, 26, 3);
+      if (lv >= 4) {
+        ctx.fillStyle = "#ffd23a";
+        ctx.fillRect(tx + 2, y - 13 - turretLift, 22, 2);
+      }
+    }
+    // royal keep central spire at lv 3+
+    if (lv >= 3) {
+      ctx.fillStyle = bodyCol;
+      ctx.fillRect(FORT_CENTER.x - 18, y - 14 - turretLift, 36, 16 + turretLift);
+      ctx.fillStyle = trim;
+      ctx.fillRect(FORT_CENTER.x - 18, y - 14 - turretLift, 36, 3);
+      ctx.fillStyle = lv >= 5 ? "#ffd23a" : "#9fd3ff";
+      ctx.fillRect(FORT_CENTER.x - 6, y - 24 - turretLift, 12, 10);
     }
     // stone texture lines
     ctx.fillStyle = PAL.stone3;
     for (let ry = y + 24; ry < y + h - 4; ry += 12) ctx.fillRect(x + 2, ry, w - 4, 2);
-    // red pennants on turrets
+    // pennants on turrets
     for (const tx of [x + 8 + 13, x + w - 34 + 13]) {
       ctx.fillStyle = PAL.outline;
-      ctx.fillRect(tx, y - 24, 2, 14);
-      ctx.fillStyle = PAL.red;
-      ctx.fillRect(tx + 2, y - 24, 8, 5);
+      ctx.fillRect(tx, y - 24 - turretLift, 2, 14);
+      ctx.fillStyle = bannerCol;
+      ctx.fillRect(tx + 2, y - 24 - turretLift, 8, 5);
     }
     // gate (center)
     const gw = 46;
@@ -1930,7 +2742,7 @@ export class Engine {
     ctx.closePath();
     ctx.fill();
     // portcullis
-    ctx.strokeStyle = PAL.gold;
+    ctx.strokeStyle = lv >= 3 ? "#eef2fb" : PAL.gold;
     ctx.lineWidth = 2;
     for (let px = gx + 8; px < gx + gw; px += 9) {
       ctx.beginPath();
@@ -1939,15 +2751,15 @@ export class Engine {
       ctx.stroke();
     }
     // banner with cross
-    ctx.fillStyle = PAL.red;
+    ctx.fillStyle = bannerCol;
     ctx.fillRect(FORT_CENTER.x - 12, y + 4, 24, 14);
-    ctx.fillStyle = "#ffffff";
+    ctx.fillStyle = lv >= 5 ? "#151021" : "#ffffff";
     ctx.fillRect(FORT_CENTER.x - 2, y + 6, 4, 10);
     ctx.fillRect(FORT_CENTER.x - 8, y + 9, 16, 4);
     // damage flash
     if (this.fortFlash > 0) {
       ctx.fillStyle = `rgba(210,60,60,${(this.fortFlash / 0.25) * 0.45})`;
-      ctx.fillRect(x - 2, y - 14, w + 4, h + 16);
+      ctx.fillRect(x - 2, y - 14 - turretLift, w + 4, h + 16 + turretLift);
     }
   }
 

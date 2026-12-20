@@ -173,6 +173,112 @@ const COIN_PAL: Record<string, string> = {
   G: PAL.gold,
 };
 
+const WOOD_LOG = [
+  "...ooooo..",
+  "..oBBBBBo.",
+  ".oBbbBBbBo",
+  "oBbbBBBBbo",
+  "oBBBBbbBBo",
+  ".oBBBBbBo.",
+  "..oooooo..",
+];
+
+const WOOD_PAL: Record<string, string> = {
+  o: PAL.outline,
+  B: "#9b6436",
+  b: "#663c1c",
+};
+
+const STONE_ITEM = [
+  "...oooo...",
+  "..oSSSSo..",
+  ".oSSWWSSo.",
+  "oSSWWSSsSo",
+  "oSSSSssSSo",
+  ".osssssso.",
+  "..oooooo..",
+];
+
+const STONE_ITEM_PAL: Record<string, string> = {
+  o: PAL.outline,
+  S: "#8a8ea8",
+  W: "#cfd6e8",
+  s: "#50546b",
+};
+
+const IRON_ITEM = [
+  "...ooooo..",
+  "..oIIIIo..",
+  ".oIWWWWIo.",
+  "oIWWIIIiIo",
+  "oIIiiiiIIo",
+  ".oiiiiio..",
+  "..oooooo..",
+];
+
+const IRON_PAL: Record<string, string> = {
+  o: PAL.outline,
+  I: "#5aa2e6",
+  W: "#d8f0ff",
+  i: "#2c5a8c",
+};
+
+const CHEST_CLOSED = [
+  ".oooooooooo.",
+  "oBBBBBBBBBB.",
+  "oBGGGGGGGGBo",
+  "oBBBBYYBBBB.",
+  "oGGGGYYGGGGo",
+  "oBBBBYYBBBB.",
+  "obbbbbbbbbbo",
+  ".oooooooooo.",
+];
+
+const CHEST_OPEN = [
+  ".oooooooooo.",
+  "oYYBBBBBBYYo",
+  "oBYYYYYYYYBo",
+  "oGGGGGGGGGG.",
+  "oBBBBYYBBBBo",
+  "obbbbbbbbbbo",
+  "obbbbbbbbbbo",
+  ".oooooooooo.",
+];
+
+const CHEST_PAL: Record<string, string> = {
+  o: PAL.outline,
+  B: "#8f5428",
+  b: "#593012",
+  G: PAL.gold,
+  Y: PAL.yellow,
+};
+
+const PINE_TREE = [
+  "......oo......",
+  ".....oGGoo....",
+  "....oGgGGGo...",
+  "...oGGGGgGGo..",
+  "....oGggGGo...",
+  "..ooGGGGGGoo..",
+  ".oGGgGGGGgGGo.",
+  "oGGGGgGGgGGGGo",
+  ".oGGGggggGGGo.",
+  ".ooGGGGGGGGoo.",
+  "oGGgGGggGGgGGo",
+  "oGGGGggggGGGGo",
+  "..oooooooooo..",
+  ".....oBBoo....",
+  ".....oBBo.....",
+  ".....oooo.....",
+];
+
+const PINE_PAL: Record<string, string> = {
+  o: PAL.outline,
+  G: "#2f753a",
+  g: "#1f5228",
+  B: "#6b4122",
+};
+
 const GOBLIN_A = [
   "..oo....oo..",
   "..oGo..oGo..",
@@ -450,6 +556,12 @@ export interface SpriteSet {
   heart: HTMLCanvasElement;
   rock: HTMLCanvasElement;
   rockDark: HTMLCanvasElement;
+  wood: HTMLCanvasElement;
+  stoneItem: HTMLCanvasElement;
+  ironItem: HTMLCanvasElement;
+  chestClosed: HTMLCanvasElement;
+  chestOpen: HTMLCanvasElement;
+  pineTree: HTMLCanvasElement;
 }
 
 export function buildSprites(): SpriteSet {
@@ -481,6 +593,12 @@ export function buildSprites(): SpriteSet {
     S: PAL.stone3,
     W: PAL.stone2,
   });
+  const wood = bake(WOOD_LOG, WOOD_PAL);
+  const stoneItem = bake(STONE_ITEM, STONE_ITEM_PAL);
+  const ironItem = bake(IRON_ITEM, IRON_PAL);
+  const chestClosed = bake(CHEST_CLOSED, CHEST_PAL);
+  const chestOpen = bake(CHEST_OPEN, CHEST_PAL);
+  const pineTree = bake(PINE_TREE, PINE_PAL);
   return {
     knightA,
     knightB,
@@ -511,5 +629,11 @@ export function buildSprites(): SpriteSet {
     heart,
     rock,
     rockDark,
+    wood,
+    stoneItem,
+    ironItem,
+    chestClosed,
+    chestOpen,
+    pineTree,
   };
 }

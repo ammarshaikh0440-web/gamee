@@ -114,4 +114,19 @@ export class Sfx {
   deny() {
     this.tone(160, 0.1, "square", 0.04, 120);
   }
+  pickup() {
+    this.tone(620, 0.05, "square", 0.035, 840);
+  }
+  chest() {
+    const notes = [523, 659, 784, 1047];
+    notes.forEach((n, i) => this.tone(n, 0.08, "square", 0.045, undefined, i * 0.055));
+  }
+  deposit() {
+    this.tone(330, 0.07, "triangle", 0.06, 440);
+    this.tone(554, 0.1, "triangle", 0.05, undefined, 0.06);
+  }
+  castleUp() {
+    const notes = [262, 330, 392, 523, 659, 784];
+    notes.forEach((n, i) => this.tone(n, 0.16, "square", 0.05, undefined, i * 0.08));
+  }
 }

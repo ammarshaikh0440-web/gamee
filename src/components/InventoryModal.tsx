@@ -8,10 +8,14 @@ import {
   FlaskConical,
   Hammer,
   Flag,
+  Castle,
+  CornerDownLeft,
 } from "lucide-react";
 import {
+  CASTLE_COSTS,
   ITEM_COSTS,
   MAX_ARCHERS,
+  MAX_CASTLE,
   MAX_GEAR,
   UPGRADE_COSTS,
   type HudState,
@@ -25,6 +29,8 @@ interface InventoryModalProps {
   onBuyUpgrade: (key: UpgradeKey) => void;
   onBuyItem: (key: ItemKey) => void;
   onUseItem: (key: ItemKey) => void;
+  onUpgradeCastle: () => void;
+  onReturnCastle: () => void;
 }
 
 export default function InventoryModal({
@@ -33,8 +39,20 @@ export default function InventoryModal({
   onBuyUpgrade,
   onBuyItem,
   onUseItem,
+  onUpgradeCastle,
+  onReturnCastle,
 }: InventoryModalProps) {
   if (!hud.inventoryOpen || hud.phase !== "playing") return null;
+
+  const castleMaxed = hud.castleLevel >= MAX_CASTLE;
+  const castleCost = castleMaxed ? null : CASTLE_COSTS[hud.castleLevel - 1];
+  const carriedTotal = hud.carriedWood + hud.carriedStone + hud.carriedIron;
+  const canUpgradeCastle =
+    castleCost !== null &&
+    hud.gold >= castleCost.gold &&
+    hud.vaultWood >= castleCost.wood &&
+    hud.vaultStone >= castleCost.stone &&
+    hud.vaultIron >= castleCost.iron;
 
   const upgrades: {
     key: UpgradeKey;
@@ -181,14 +199,121 @@ export default function InventoryModal({
 
         {/* scrollable body */}
         <div className="overflow-y-auto p-2.5 sm:p-3.5">
+          {/* Castle Keep Upgrade */}
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="font-pixel text-[7px] tracking-widest text-[#ffd23a] sm:text-[8px]">
+              CASTLE STRONGHOLD
+            </span>
+            <span className="font-pixel text-[6px] text-[#6e618d] sm:text-[7px]">
+              GAME PAUSED · [I] CLOSE
+            </span>
+          </div>
+
+          <div
+            className="mb-3 border-2 border-[#0e0b18] bg-[#1e1830] p-2 sm:p-2.5"
+            style={{ boxShadow: "inset 0 0 0 1px #32284c" }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center border-2 border-[#0e0b18] bg-[#120e1f]">
+                  <Castle className="h-4 w-4 text-[#ffd23a]" strokeWidth={2.4} />
+                </div>
+                <div>
+                  <div className="font-pixel text-[8px] text-[#f2ead9] sm:text-[9px]">
+                    CASTLE LV {hud.castleLevel}/{MAX_CASTLE}
+                  </div>
+                  <div className="font-pixel mt-0.5 text-[6px] text-[#9d8fc4]">
+                    {castleMaxed ? "ROYAL CITADEL MAXED" : "+HP · +BOW DMG · LV3+ REGEN"}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <div className="border border-[#0e0b18] bg-[#120e1f] px-2 py-1">
+                  <div className="font-pixel text-[5px] text-[#8a7ba8]">VAULT</div>
+                  <div className="font-pixel mt-0.5 flex items-center gap-1.5 text-[6px] sm:text-[7px]">
+                    <span className="text-[#d9a066]">{hud.vaultWood}W</span>
+                    <span className="text-[#c9cddb]">{hud.vaultStone}S</span>
+                    <span className="text-[#9fd3ff]">{hud.vaultIron}I</span>
+                  </div>
+                </div>
+
+                {(carriedTotal > 0 || hud.zoneName !== "CASTLE") && (
+                  <button
+                    onClick={() => {
+                      onReturnCastle();
+                      onClose();
+                    }}
+                    className="pixel-btn flex items-center gap-1 bg-[#2a5c8a] px-2 py-1.5 text-[6px] text-white sm:text-[7px]"
+                    title="Return to Castle & deposit pack (C)"
+                  >
+                    <CornerDownLeft className="h-3 w-3" />
+                    <span>{carriedTotal > 0 ? `DEPOSIT ${carriedTotal}` : "RETURN"}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="my-2 flex gap-1">
+              {Array.from({ length: MAX_CASTLE }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className={`h-1.5 flex-1 border border-[#0e0b18] ${
+                    idx < hud.castleLevel ? "bg-[#ffd23a]" : "bg-[#120e1f]"
+                  }`}
+                />
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-pixel text-[6px] text-[#c9b8e8] sm:text-[7px]">
+                {castleCost ? (
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[#8a7ba8]">NEED:</span>
+                    <span className={hud.vaultWood >= castleCost.wood ? "text-[#6ee07a]" : "text-[#d9a066]"}>
+                      {castleCost.wood}W
+                    </span>
+                    <span className={hud.vaultStone >= castleCost.stone ? "text-[#6ee07a]" : "text-[#c9cddb]"}>
+                      {castleCost.stone}S
+                    </span>
+                    <span className={hud.vaultIron >= castleCost.iron ? "text-[#6ee07a]" : "text-[#9fd3ff]"}>
+                      {castleCost.iron}I
+                    </span>
+                    <span className={hud.gold >= castleCost.gold ? "text-[#6ee07a]" : "text-[#ffd23a]"}>
+                      {castleCost.gold}G
+                    </span>
+                  </span>
+                ) : (
+                  <span className="text-[#ffd23a]">ALL DEFENSES AT MAXIMUM</span>
+                )}
+              </div>
+
+              <button
+                onClick={onUpgradeCastle}
+                disabled={!canUpgradeCastle}
+                className={`pixel-btn px-3 py-1.5 text-[7px] sm:text-[8px] ${
+                  castleMaxed
+                    ? "cursor-default bg-[#282238] text-[#6e618d] opacity-75"
+                    : canUpgradeCastle
+                    ? "bg-[#d4961a] text-[#151021]"
+                    : "cursor-not-allowed bg-[#2c2540] text-[#7c6f98] opacity-80"
+                }`}
+              >
+                {castleMaxed ? "MAXED" : `UPGRADE LV ${hud.castleLevel + 1}`}
+              </button>
+            </div>
+          </div>
+
           {/* Army & Gear */}
           <div className="mb-1.5 flex items-center justify-between">
             <span className="font-pixel text-[7px] tracking-widest text-[#9d8fc4] sm:text-[8px]">
               ARMY &amp; GEAR
             </span>
-            <span className="font-pixel text-[6px] text-[#6e618d] sm:text-[7px]">
-              GAME PAUSED · [I] CLOSE
-            </span>
+            {carriedTotal > 0 && (
+              <span className="font-pixel text-[6px] text-[#ffd23a] sm:text-[7px]">
+                PACK: {hud.carriedWood}W {hud.carriedStone}S {hud.carriedIron}I
+              </span>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
